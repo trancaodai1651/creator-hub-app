@@ -49,9 +49,12 @@ jobs:
           unzip -o /tmp/ffmpeg.zip -d src-tauri/resources
           unzip -o /tmp/ffprobe.zip -d src-tauri/resources
           curl --fail --location --retry 3 \
-            --output src-tauri/binaries/yt-dlp-universal-apple-darwin \
+            --output /tmp/yt-dlp_macos \
             https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_macos
-          chmod +x src-tauri/binaries/yt-dlp-universal-apple-darwin
+          cp /tmp/yt-dlp_macos src-tauri/binaries/yt-dlp-aarch64-apple-darwin
+          cp /tmp/yt-dlp_macos src-tauri/binaries/yt-dlp-x86_64-apple-darwin
+          chmod +x src-tauri/binaries/yt-dlp-aarch64-apple-darwin
+          chmod +x src-tauri/binaries/yt-dlp-x86_64-apple-darwin
 
       - name: Build and publish Tauri release
         uses: tauri-apps/tauri-action@v1
