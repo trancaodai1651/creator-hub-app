@@ -30,3 +30,13 @@ den vi tri tuy y. Viec ket xuat duoc thuc hien boi `watermark_video` trong
 Preview trong dev web khong co native asset protocol se khong doc duoc path
 local. Build Tauri la runtime chinh cho dialog va FFmpeg. GPU la lua chon
 encoder; neu encoder khong chay, command tu dong lui ve CPU va bao ket qua.
+
+## English
+
+The Watermark module overlays a logo on a selected video, previews every
+supported ratio, supports Fill/Fit and pointer drag, and exports through the
+`watermark_video` Rust command. `WatermarkTab.tsx` owns presentation;
+`watermark.types.ts` and `watermark.constants.ts` define the contract;
+`useWatermark.ts` owns dialogs, preview URLs, progress, codec, resolution, and
+GPU/CPU selection. The original file is never overwritten. Tauri is the
+runtime that provides native dialogs, asset URLs, and FFmpeg.

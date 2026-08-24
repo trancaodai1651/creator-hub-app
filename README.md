@@ -15,6 +15,8 @@
 
 </div>
 
+## English
+
 ---
 
 ## 🚀 Key Features
@@ -82,3 +84,36 @@ $ npm run tauri dev
 
 # Builds native production installer based on your host OS (.exe, .msi, .dmg, .app)
 $ npm run tauri build
+```
+
+---
+
+## Tiếng Việt
+
+Creator Hub là ứng dụng desktop đa nền tảng cho người làm nội dung. Ứng dụng
+dùng Tauri 2, React, TypeScript, Rust và FFmpeg để tải, gộp, cắt highlight,
+đóng dấu logo và xuất video bằng CPU hoặc GPU.
+
+### Tính năng chính
+
+- Gộp video dài và tùy chọn xuất video ngắn sau khi bản dài hoàn tất.
+- Cắt highlight trực tiếp hoặc tạo kịch bản ngẫu nhiên từ nhiều video nguồn.
+- Watermark với preview, kéo thả, các tỉ lệ, H.264/H.265 và 4K/1080P/bản gốc.
+- Tải video, công cụ dọn rác hệ thống và các module AI theo quyền access code.
+- Bản phát hành Windows gồm MSI/NSIS; macOS được build trên runner macOS.
+
+### Cài đặt phát triển
+
+Yêu cầu Node.js 18+, Rust qua `rustup`, công cụ build C++ của Visual Studio
+trên Windows hoặc Xcode Command Line Tools trên macOS.
+
+```powershell
+git clone https://github.com/trancaodai1651/creator-hub-app.git
+cd creator-hub-app
+npm install
+npm run tauri dev
+npm run build:tauri
+```
+
+Xem `AGENTS.md` để biết bản đồ module, quy tắc sửa lỗi, gate kiểm tra và quy
+trình build installer.

@@ -17,3 +17,13 @@ hoac struct serializable, kiem tra path truoc khi chay process, va tra ve
 Tat ca output can nam trong thu muc nguoi dung chon hoac thu muc input. Khong
 ghi de file goc neu khong co xac nhan. Path user-provided phai ton tai dung
 loai file va duoc chuan hoa truoc khi truyen vao process.
+
+## English
+
+Tauri 2 uses Rust commands as the system boundary. Each command validates
+paths and serializable input before starting a process, returns the existing
+`Result<Value, String>` convention, and emits progress for long work. Register
+new modules in `commands/mod.rs` and handlers in `main.rs`. Keep generated
+files in the chosen output directory and never overwrite source media without
+explicit user intent. Use bundled FFmpeg when available and hide Windows
+console windows.

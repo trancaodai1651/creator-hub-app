@@ -17,3 +17,12 @@ trong folder rieng, nhan state qua props va khong tao singleton moi.
 Duong dan local can duoc doi qua `convertFileSrc` khi chay Tauri. Khong doc
 localStorage/cookie cua trinh duyet de tim file. Khi chay web preview khong co
 Tauri, UI phai hien thi trang thai khong co file local thay vi bao da xuat.
+
+## English
+
+The renderer uses React 19, TypeScript, and Tailwind CSS 4. `App.tsx` owns
+global orchestration for session, theme, navigation, and hook setup. Feature
+components receive state through props and must not create new singletons.
+Register new tabs in navigation, `App.tsx`, and both locale dictionaries.
+Convert local paths with `convertFileSrc` in Tauri and verify small viewports
+for horizontal overflow.

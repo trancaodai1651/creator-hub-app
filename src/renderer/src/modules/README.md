@@ -15,3 +15,12 @@ hook tuong ung. Cac tinh nang moi co nhieu file duoc dat trong folder rieng.
 
 Khong dua logic FFmpeg vao component. Tao `hooks/<feature>/`, command Rust
 tuong ung, README cua feature, sau do noi tab vao `App.tsx` va navigation.
+
+## English
+
+This folder contains feature screens. Tabs should present UI and coordinate
+user actions only; state, dialogs, and IPC belong in the corresponding hook.
+Joiner handles long/short video composition, Highlight handles analysis and
+cutting, Cleaner handles allowlisted cache checks, and Watermark is an
+independent preview-and-export workspace. Keep FFmpeg out of React components
+and document every multi-file feature in its own README.

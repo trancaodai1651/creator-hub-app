@@ -10,3 +10,10 @@ component.
 - Khong render JSX trong hook.
 - Tat listener trong cleanup cua `useEffect`.
 - Khong tu dong xoa file; chi gui danh sach muc tieu da duoc nguoi dung chon.
+
+## English
+
+Hooks own feature state and runtime communication. They may call
+`tauriApi.invoke`, subscribe to events, normalize errors, and expose a small
+API to components, but they must not render JSX. Group larger hooks by feature,
+remove listeners in `useEffect` cleanup, and never delete files automatically.

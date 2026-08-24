@@ -7,3 +7,10 @@
 
 Ten resource phai phu hop voi wildcard trong `tauri.conf.json`. Khong commit
 API key, file nguoi dung hoac binary khong ro nguon.
+
+## English
+
+This folder contains packaged runtime resources: FFmpeg/FFprobe media
+binaries, the Windows downloader runtime, and the optional `voices/` library.
+Resource names must match the wildcard scope in `tauri.conf.json`. Do not add
+API keys, user files, or binaries with an unknown source.
