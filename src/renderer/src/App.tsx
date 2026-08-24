@@ -188,11 +188,9 @@ export default function App() {
           title: t('updateAvailable', { version: result.latestVersion }),
           message: `${result.releaseNotes || ''}\n\n${t('updateConfirm')}`,
           onConfirm: async () => {
-            setUpdateProgress({ show: true, msg: t('updateConnecting'), percent: 0 })
             try {
-              await tauriApi.invoke('trigger_auto_update', { downloadUrl: result.downloadUrl, fileName: result.fileName, language })
+              await tauriApi.invoke('open_external_url', { url: result.releaseUrl || 'https://github.com/trancaodai1651/creator-hub-app/releases/latest' })
             } catch (error: any) {
-              setUpdateProgress(null)
               setCustomModal({ show: true, title: t('updateError'), message: String(error) })
             }
           }

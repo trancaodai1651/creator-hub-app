@@ -56,6 +56,7 @@ fn main() {
             commands::system::minimize_window,
             commands::system::maximize_window,
             commands::system::close_window,
+            commands::system::open_external_url,
             commands::system::get_gpu_name,
             commands::system::get_cpu_name,
             

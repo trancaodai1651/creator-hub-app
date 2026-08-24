@@ -7,6 +7,7 @@ import { accountService } from '../../utils/accountService'
 import type { HubSession } from '../../types/auth'
 import { clampPosition, POSITION_PRESETS } from '../../modules/watermark/watermark.constants'
 import type { WatermarkExportResult, WatermarkFitMode, WatermarkPosition, WatermarkPositionPreset, WatermarkRatio } from '../../modules/watermark/watermark.types'
+import type { ExportCodec, ExportResolution } from '../../constants/export'
 
 const isTauri = () => typeof window !== 'undefined' && Boolean((window as any).__TAURI_INTERNALS__ || (window as any).__TAURI__)
 
@@ -22,15 +23,36 @@ export function useWatermark(setCustomModal: (modal: any) => void, session: HubS
   const [outputFolder, setOutputFolder] = useState('')
   const [ratio, setRatio] = useState<WatermarkRatio>('original')
   const [fitMode, setFitMode] = useState<WatermarkFitMode>('fit')
-  const [positionPreset, setPositionPreset] = useState<WatermarkPositionPreset>('top-right')
-  const [position, setPosition] = useState<WatermarkPosition>(POSITION_PRESETS[1].position)
+  const [positionPreset, setPositionPreset] = useState<WatermarkPositionPreset>('center')
+  const [position, setPosition] = useState<WatermarkPosition>(POSITION_PRESETS[0].position)
   const [logoSize, setLogoSize] = useState(150)
   const [useGpu, setUseGpu] = useState(true)
   const [hardwareMode, setHardwareMode] = useState('max')
+  const [codec, setCodec] = useState<ExportCodec>('h264')
+  const [resolution, setResolution] = useState<ExportResolution>('original')
+  const [gpuName, setGpuName] = useState('Đang quét GPU...')
+  const [cpuName, setCpuName] = useState('Đang quét CPU...')
   const [isProcessing, setIsProcessing] = useState(false)
   const [progressPercent, setProgressPercent] = useState(0)
   const [progressMessage, setProgressMessage] = useState('')
   const dragActive = useRef(false)
+
+  useEffect(() => {
+    let active = true
+    void Promise.all([
+      tauriApi.invoke<string>('get_gpu_name').catch(() => ''),
+      tauriApi.invoke<string>('get_cpu_name').catch(() => ''),
+    ]).then(([gpu, cpu]) => {
+      if (!active) return
+      const nextGpu = String(gpu || '').trim()
+      const nextCpu = String(cpu || '').trim()
+      if (nextGpu) setGpuName(nextGpu)
+      if (nextCpu) setCpuName(nextCpu)
+      if (nextGpu && !/không xác định|đang quét|chip đồ họa|gpu hệ thống/i.test(nextGpu)) setUseGpu(true)
+      else setUseGpu(false)
+    })
+    return () => { active = false }
+  }, [])
 
   useEffect(() => {
     let stop: (() => void) | undefined
@@ -112,6 +134,8 @@ export function useWatermark(setCustomModal: (modal: any) => void, session: HubS
         useGpu,
         videoEncoder: undefined,
         hardwareMode,
+        codec,
+        resolution,
       })
       if (!response?.success) throw new Error(response?.message || 'Không thể xuất watermark.')
       void accountService.track(session, { feature: 'watermark', action: 'export_success', resource: response.path, metadata: { encoder: response.encoder, fallback: response.fallback } })
@@ -128,7 +152,8 @@ export function useWatermark(setCustomModal: (modal: any) => void, session: HubS
   return {
     videoPath, setVideoPath, logoPath, setLogoPath, outputFolder, setOutputFolder,
     ratio, setRatio, fitMode, setFitMode, positionPreset, position, logoSize, setLogoSize,
-    useGpu, setUseGpu, hardwareMode, setHardwareMode, isProcessing, progressPercent,
+    useGpu, setUseGpu, hardwareMode, setHardwareMode, codec, setCodec, resolution, setResolution,
+    gpuName, cpuName, isProcessing, progressPercent,
     progressMessage, videoPreviewUrl, logoPreviewUrl, chooseVideo, chooseLogo,
     chooseOutputFolder, applyPreset, beginDrag, moveDrag, endDrag, exportVideo,
   }

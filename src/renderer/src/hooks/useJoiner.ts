@@ -3,6 +3,7 @@ import { useState, useEffect } from 'react'
 import { tauriApi } from '../utils/tauriAdapter'
 import { accountService } from '../utils/accountService'
 import type { HubSession } from '../types/auth'
+import type { ExportCodec, ExportResolution } from '../constants/export'
 
 // 🚀 HÀM RÚT GỌN TÊN PHẦN CỨNG THÔNG MINH
 const formatHardwareName = (name: string) => {
@@ -33,20 +34,28 @@ export function useJoiner(t: (key: string) => string, setCustomModal: (modal: an
   const [useGpu, setUseGpu] = useState<boolean>(true) 
   const [outputFolder, setOutputFolder] = useState<string>('')
   const [logoPath, setLogoPath] = useState<string>('')
-  const [logoPosition, setLogoPosition] = useState<string>('top-right')
+  const [logoPosition, setLogoPosition] = useState<string>('center')
   
   const [logoSize, setLogoSize] = useState<number>(150) 
   const [logoMode, setLogoMode] = useState<'both' | 'long' | 'short'>('both')
   const [joinRatio, setJoinRatio] = useState<string>('original')
   const [shortVersionEnabled, setShortVersionEnabled] = useState<boolean>(false)
   const [shortDuration, setShortDuration] = useState<number>(1)
-  const [shortRatio, setShortRatio] = useState<string>('9:16')
+  const [shortRatio, setShortRatio] = useState<string>('original')
+  const [longCodec, setLongCodec] = useState<ExportCodec>('h264')
+  const [longResolution, setLongResolution] = useState<ExportResolution>('original')
+  const [shortCodec, setShortCodec] = useState<ExportCodec>('h264')
+  const [shortResolution, setShortResolution] = useState<ExportResolution>('original')
 
   const [highlightSegments, setHighlightSegments] = useState<HighlightSegment[]>([])
   const [highlightOutputMode, setHighlightOutputMode] = useState('multiple-long')
   const [highlightRatio, setHighlightRatio] = useState('original')
   const [highlightShortDuration, setHighlightShortDuration] = useState<number>(1)
-  const [highlightShortRatio, setHighlightShortRatio] = useState('9:16')
+  const [highlightShortRatio, setHighlightShortRatio] = useState('original')
+  const [highlightLongCodec, setHighlightLongCodec] = useState<ExportCodec>('h264')
+  const [highlightLongResolution, setHighlightLongResolution] = useState<ExportResolution>('original')
+  const [highlightShortCodec, setHighlightShortCodec] = useState<ExportCodec>('h264')
+  const [highlightShortResolution, setHighlightShortResolution] = useState<ExportResolution>('original')
   const [highlightProcessingMode, setHighlightProcessingMode] = useState<'direct' | 'random'>('direct')
   const [highlightMinTime, setHighlightMinTime] = useState<number>(1)
   const [highlightMaxTime, setHighlightMaxTime] = useState<number>(3)
@@ -64,6 +73,7 @@ export function useJoiner(t: (key: string) => string, setCustomModal: (modal: an
   const [gpuName, setGpuName] = useState<string>('Đang quét GPU...')
   const [cpuName, setCpuName] = useState<string>('Đang quét CPU...')
 
+  const [hardwareRecommendation, setHardwareRecommendation] = useState<'gpu' | 'cpu'>('gpu')
   const [isProcessing, setIsProcessing] = useState<boolean>(false)
   const [isPaused, setIsPaused] = useState<boolean>(false)
   const [progressMsg, setProgressMsg] = useState<string>('')
@@ -81,6 +91,21 @@ export function useJoiner(t: (key: string) => string, setCustomModal: (modal: an
       .then((res: any) => setCpuName(formatHardwareName(res) || 'CPU Hệ Thống'))
       .catch(() => setCpuName('CPU Hệ Thống'));
   }, []);
+
+  useEffect(() => {
+    let active = true
+    void Promise.all([
+      tauriApi.invoke('get_gpu_name').catch(() => ''),
+      tauriApi.invoke('get_cpu_name').catch(() => ''),
+    ]).then(([gpu]) => {
+      if (!active) return
+      const rawGpu = String(gpu || '')
+      const gpuAvailable = Boolean(rawGpu.trim()) && !/không xác định|đang quét|chip đồ họa|gpu hệ thống/i.test(rawGpu)
+      setHardwareRecommendation(gpuAvailable ? 'gpu' : 'cpu')
+      setUseGpu(gpuAvailable)
+    })
+    return () => { active = false }
+  }, [])
 
   useEffect(() => {
     let active = true
@@ -133,7 +158,7 @@ export function useJoiner(t: (key: string) => string, setCustomModal: (modal: an
       const response: any = await tauriApi.invoke('start-joining', { 
         videoPaths: videoList, minMins: Number(minTime), maxMins: Number(maxTime),
         requirePillar, outputDir: outputFolder, logoPath: logoMode === 'short' ? '' : logoPath, logoPosition,
-        logoSize, ratio: joinRatio, useGpu, videoEncoder: undefined, singleMode, hardwareMode
+        logoSize, ratio: joinRatio, codec: longCodec, resolution: longResolution, useGpu, videoEncoder: undefined, singleMode, hardwareMode
       })
       if (Array.isArray(response?.scripts)) setJoinScenarioScripts(response.scripts)
       let message = response?.message || 'Đã hoàn thành phiên bản gốc.'
@@ -151,6 +176,8 @@ export function useJoiner(t: (key: string) => string, setCustomModal: (modal: an
             logoSize,
             useGpu,
             videoEncoder: undefined,
+            codec: shortCodec,
+            resolution: shortResolution,
             hardwareMode
           })
           if (Array.isArray(shortResponse?.scripts)) setJoinScenarioScripts(current => [...current, ...shortResponse.scripts])
@@ -253,6 +280,8 @@ export function useJoiner(t: (key: string) => string, setCustomModal: (modal: an
         requirePillar: highlightRequirePillar,
         useGpu,
         videoEncoder: undefined,
+        codec: isShort ? highlightShortCodec : highlightLongCodec,
+        resolution: isShort ? highlightShortResolution : highlightLongResolution,
         hardwareMode,
         logoPath: logoMode === 'both' || (isShort && logoMode === 'short') || (!isShort && logoMode === 'long') ? logoPath : '',
         logoPosition,
@@ -298,11 +327,11 @@ export function useJoiner(t: (key: string) => string, setCustomModal: (modal: an
     videoList, setVideoList, minTime, setMinTime, maxTime, setMaxTime,
     requirePillar, setRequirePillar, useGpu, setUseGpu, outputFolder, setOutputFolder,
     logoPath, setLogoPath, logoPosition, setLogoPosition, logoSize, setLogoSize, logoMode, setLogoMode,
-    joinRatio, setJoinRatio, shortVersionEnabled, setShortVersionEnabled, shortDuration, setShortDuration, shortRatio, setShortRatio,
-    highlightSegments, chooseHighlightVideos, addHighlightSegment, updateHighlightSegment, removeHighlightSegment, highlightOutputMode, setHighlightOutputMode, highlightRatio, setHighlightRatio, highlightShortDuration, setHighlightShortDuration, highlightShortRatio, setHighlightShortRatio, highlightProcessingMode, setHighlightProcessingMode, highlightMinTime, setHighlightMinTime, highlightMaxTime, setHighlightMaxTime, highlightRequirePillar, setHighlightRequirePillar, highlightProcessing, highlightAnalyzing, highlightAnalysisMessage, highlightAnalysisMode, handleHighlightExport, joinScenarioScripts, highlightScenarioScripts,
+    joinRatio, setJoinRatio, longCodec, setLongCodec, longResolution, setLongResolution, shortVersionEnabled, setShortVersionEnabled, shortDuration, setShortDuration, shortRatio, setShortRatio, shortCodec, setShortCodec, shortResolution, setShortResolution,
+    highlightSegments, chooseHighlightVideos, addHighlightSegment, updateHighlightSegment, removeHighlightSegment, highlightOutputMode, setHighlightOutputMode, highlightRatio, setHighlightRatio, highlightLongCodec, setHighlightLongCodec, highlightLongResolution, setHighlightLongResolution, highlightShortDuration, setHighlightShortDuration, highlightShortRatio, setHighlightShortRatio, highlightShortCodec, setHighlightShortCodec, highlightShortResolution, setHighlightShortResolution, highlightProcessingMode, setHighlightProcessingMode, highlightMinTime, setHighlightMinTime, highlightMaxTime, setHighlightMaxTime, highlightRequirePillar, setHighlightRequirePillar, highlightProcessing, highlightAnalyzing, highlightAnalysisMessage, highlightAnalysisMode, handleHighlightExport, joinScenarioScripts, highlightScenarioScripts,
     isProcessing, isPaused, progressMsg, progressPercent,
     singleMode, setSingleMode, hardwareMode, setHardwareMode,
-    gpuName, cpuName,
+    gpuName, cpuName, hardwareRecommendation,
     scanDirectory, handleStartProcess, handlePauseToggle, handleCancel, handleDrop
   }
 }

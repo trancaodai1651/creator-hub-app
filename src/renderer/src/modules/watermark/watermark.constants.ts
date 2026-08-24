@@ -10,6 +10,7 @@ export const WATERMARK_RATIOS: Array<{ value: WatermarkRatio; label: string; wid
 ]
 
 export const POSITION_PRESETS: Array<{ value: WatermarkPositionPreset; label: string; position: WatermarkPosition }> = [
+  { value: 'center', label: 'Chính giữa', position: { x: 0.5, y: 0.5 } },
   { value: 'top-left', label: 'Góc trái trên', position: { x: 0.04, y: 0.06 } },
   { value: 'top-right', label: 'Góc phải trên', position: { x: 0.92, y: 0.06 } },
   { value: 'bottom-left', label: 'Góc trái dưới', position: { x: 0.04, y: 0.86 } },

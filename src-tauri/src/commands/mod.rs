@@ -12,3 +12,4 @@ pub mod updater;
 pub mod short_export;
 pub mod highlight;
 pub mod watermark;
+pub mod media_export;

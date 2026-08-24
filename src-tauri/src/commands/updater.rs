@@ -19,6 +19,7 @@ struct GithubAsset {
 #[derive(Debug, Deserialize)]
 struct GithubRelease {
     tag_name: String,
+    html_url: String,
     body: Option<String>,
     assets: Vec<GithubAsset>,
 }
@@ -32,6 +33,7 @@ pub struct UpdateInfo {
     pub release_notes: Option<String>,
     pub download_url: Option<String>,
     pub file_name: Option<String>,
+    pub release_url: Option<String>,
 }
 
 fn version_parts(version: &str) -> Option<[u64; 3]> {
@@ -92,9 +94,11 @@ pub async fn check_for_updates(app: AppHandle) -> Result<UpdateInfo, String> {
             release_notes: None,
             download_url: None,
             file_name: None,
+            release_url: Some(release.html_url),
         });
     }
 
+    let release_url = release.html_url.clone();
     let asset = select_asset(&release.assets)
         .ok_or_else(|| "No installer asset was published for this platform.".to_string())?;
 
@@ -102,9 +106,10 @@ pub async fn check_for_updates(app: AppHandle) -> Result<UpdateInfo, String> {
         has_update: true,
         current_version,
         latest_version: Some(latest_version),
-        release_notes: release.body,
+        release_notes: release.body.clone(),
         download_url: Some(asset.browser_download_url.clone()),
         file_name: Some(asset.name.clone()),
+        release_url: Some(release_url),
     })
 }
 

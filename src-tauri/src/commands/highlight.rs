@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use tauri::{AppHandle, Emitter, Manager};
 use reqwest::Client;
+use super::media_export::{append_encoder_settings, encoder_candidates, normalized_codec, normalized_resolution, video_filter};
 
 #[cfg(target_os = "windows")]
 use std::os::windows::process::CommandExt;
@@ -24,17 +25,6 @@ struct SegmentPlan {
     start_secs: f64,
     duration: f64,
     source_duration: f64,
-}
-
-fn ratio_filter(ratio: &str) -> Option<&'static str> {
-    match ratio {
-        "16:9" => Some("scale=1920:1080:force_original_aspect_ratio=increase,crop=1920:1080"),
-        "4:3" => Some("scale=1440:1080:force_original_aspect_ratio=increase,crop=1440:1080"),
-        "9:16" => Some("scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920"),
-        "3:4" => Some("scale=1080:1440:force_original_aspect_ratio=increase,crop=1080:1440"),
-        "1:1" => Some("scale=1080:1080:force_original_aspect_ratio=increase,crop=1080:1080"),
-        _ => None,
-    }
 }
 
 fn clean_path(path: &Path) -> String {
@@ -246,22 +236,6 @@ pub async fn analyze_highlight_video(
     }))
 }
 
-fn append_encoder_settings(command: &mut Command, encoder: &str, hardware_mode: &str) {
-    command.args(["-c:v", encoder, "-preset", "fast", "-crf", "23", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k"]);
-    match encoder {
-        "h264_nvenc" => {
-            command.args(match hardware_mode { "low" => ["-preset", "fast"], "balanced" => ["-preset", "medium"], _ => ["-preset", "slow"] });
-            if hardware_mode == "low" { command.args(["-b:v", "3000k"]); } else if hardware_mode == "balanced" { command.args(["-b:v", "6000k"]); } else { command.args(["-b:v", "10000k"]); }
-        }
-        "h264_amf" => { command.args(if hardware_mode == "low" { ["-quality", "speed"] } else { ["-quality", "balanced"] }); }
-        "h264_qsv" => { command.args(if hardware_mode == "low" { ["-preset", "veryfast"] } else { ["-preset", "medium"] }); }
-        "h264_videotoolbox" => { command.args(if hardware_mode == "low" { ["-b:v", "3000k"] } else { ["-b:v", "6000k"] }); }
-        _ => {
-            if hardware_mode == "low" { command.args(["-preset", "ultrafast", "-crf", "28"]); } else if hardware_mode == "balanced" { command.args(["-preset", "veryfast", "-crf", "25"]); }
-        }
-    }
-}
-
 #[tauri::command]
 pub async fn export_highlights(
     app: AppHandle,
@@ -277,6 +251,8 @@ pub async fn export_highlights(
     require_pillar: bool,
     use_gpu: bool,
     video_encoder: Option<String>,
+    codec: Option<String>,
+    resolution: Option<String>,
     hardware_mode: Option<String>,
     logo_path: String,
     logo_position: String,
@@ -309,11 +285,13 @@ pub async fn export_highlights(
     let single_output = normalized_mode.starts_with("single");
     let kind = if is_short { "SHORT" } else { "LONG" };
     let output_ratio = if is_short {
-        match short_ratio.as_str() { "16:9" | "9:16" | "3:4" | "1:1" | "4:3" => short_ratio.as_str(), _ => "9:16" }
+        match short_ratio.as_str() { "16:9" | "9:16" | "3:4" | "1:1" | "4:3" => short_ratio.as_str(), _ => "original" }
     } else {
         match ratio.as_str() { "16:9" | "9:16" | "3:4" | "1:1" | "4:3" => ratio.as_str(), _ => "original" }
     };
-    let ratio_filter_value = ratio_filter(output_ratio);
+    let codec = normalized_codec(codec.as_deref());
+    let resolution = normalized_resolution(resolution.as_deref());
+    let ratio_filter_value = video_filter(output_ratio, resolution);
     let short_duration_secs = (short_duration_mins.max(0.1) * 60.0).min(86_400.0);
     let min_secs = (min_mins.max(0.1) * 60.0).min(86_400.0);
     let max_secs = (max_mins.max(min_mins).max(0.1) * 60.0).min(86_400.0).max(min_secs);
@@ -372,16 +350,11 @@ pub async fn export_highlights(
         let output = if single_output { output_path.join(format!("HIGHLIGHT_{}_{}_{}.mp4", kind, output_ratio.replace(':', "x"), stamp)) } else { output_path.join(format!("HIGHLIGHT_{}_{}_{}_{:03}.mp4", kind, output_ratio.replace(':', "x"), stamp, index + 1)) };
         let total_duration: f64 = group.iter().map(|item| plans[*item].duration).sum();
         let children: Vec<Value> = group.iter().map(|item| json!({ "name": Path::new(&plans[*item].video_path).file_name().unwrap_or_default().to_string_lossy(), "path": plans[*item].video_path, "durationSecs": plans[*item].duration })).collect();
-        json!({ "outputName": output.file_name().unwrap_or_default().to_string_lossy(), "outputPath": output.to_string_lossy(), "type": if is_short { "short" } else { "long" }, "format": "MP4", "ratio": output_ratio, "durationSecs": if is_short { total_duration.min(short_duration_secs) } else { total_duration }, "children": children })
+        json!({ "outputName": output.file_name().unwrap_or_default().to_string_lossy(), "outputPath": output.to_string_lossy(), "type": if is_short { "short" } else { "long" }, "format": "MP4", "ratio": output_ratio, "codec": codec, "resolution": resolution, "durationSecs": if is_short { total_duration.min(short_duration_secs) } else { total_duration }, "children": children })
     }).collect();
     let _ = app.emit("join-scenario", json!({ "scope": "highlight", "scripts": scenario_scripts }));
 
-    let mut encoders = vec!["libx264".to_string()];
-    if use_gpu {
-        if let Some(custom_encoder) = video_encoder.filter(|value| !value.is_empty()) { encoders = vec![custom_encoder, "libx264".to_string()]; }
-        else if cfg!(target_os = "windows") { encoders = vec!["h264_nvenc".to_string(), "h264_qsv".to_string(), "h264_amf".to_string(), "libx264".to_string()]; }
-        else if cfg!(target_os = "macos") { encoders = vec!["h264_videotoolbox".to_string(), "libx264".to_string()]; }
-    }
+    let encoders = encoder_candidates(use_gpu, codec, video_encoder);
 
     let mut temporary_paths: Vec<Option<PathBuf>> = vec![None; plans.len()];
     let _ = app.emit("join-progress", json!({ "message": "Highlight: đang cắt các đoạn đã chọn...", "percent": 0 }));
@@ -397,12 +370,12 @@ pub async fn export_highlights(
             command.args(["-y", "-v", "warning", "-ss", start_arg.as_str(), "-i"]).arg(&plan.video_path).args(["-t", duration_arg.as_str()]);
             if has_logo {
                 command.args(["-loop", "1", "-i"]).arg(&logo_path);
-                let overlay = match logo_position.as_str() { "top-right" => "main_w-overlay_w-25:25", "bottom-left" => "25:main_h-overlay_h-25", "bottom-right" => "main_w-overlay_w-25:main_h-overlay_h-25", _ => "25:25" };
-                let base = ratio_filter_value.unwrap_or("format=yuv420p");
+                let overlay = match logo_position.as_str() { "center" => "(main_w-overlay_w)/2:(main_h-overlay_h)/2", "top-right" => "main_w-overlay_w-25:25", "bottom-left" => "25:main_h-overlay_h-25", "bottom-right" => "main_w-overlay_w-25:main_h-overlay_h-25", _ => "25:25" };
+                let base = ratio_filter_value.as_deref().unwrap_or("format=yuv420p");
                 let size = logo_size.max(1);
                 let filter = format!("[0:v]{}[highlight_bg];[1:v]scale={}:-1[highlight_logo];[highlight_bg][highlight_logo]overlay={}[highlight_video]", base, size, overlay);
                 command.args(["-filter_complex", filter.as_str(), "-map", "[highlight_video]", "-map", "0:a?"]);
-            } else if let Some(filter) = ratio_filter_value {
+            } else if let Some(filter) = ratio_filter_value.as_deref() {
                 command.args(["-vf", filter, "-map", "0:v:0", "-map", "0:a?"]);
             } else {
                 command.args(["-map", "0:v:0", "-map", "0:a?"]);

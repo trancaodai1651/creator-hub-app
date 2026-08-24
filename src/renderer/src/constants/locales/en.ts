@@ -40,7 +40,7 @@ export const en: Record<string, string> = {
   accessDeniedTitle: "ACCESS DENIED",
   accessDeniedMessage: "The current access code is not allowed to use this feature.",
   updateAvailable: "UPDATE AVAILABLE (v{version})",
-  updateConfirm: "Confirm to download and install the update.",
+  updateConfirm: "Select Confirm to open the latest GitHub release page and install it there.",
   updateLatestTitle: "UP TO DATE",
   updateLatestMessage: "Creator Hub is already running the latest version.",
   updateCheckFailed: "UPDATE CHECK FAILED",

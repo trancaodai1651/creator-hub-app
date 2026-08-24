@@ -12,6 +12,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, Condvar};
 use std::sync::atomic::{AtomicBool, Ordering};
 use rand::seq::SliceRandom;
+use super::media_export::{append_encoder_settings, encoder_candidates, normalized_codec, normalized_resolution, video_filter};
 
 // =======================================================================
 // 🚀 HÀM PHỤ: QUÉT TÊN PHẦN CỨNG ĐỂ HIỂN THỊ LÊN THANH TIẾN TRÌNH
@@ -121,6 +122,8 @@ pub async fn start_joining(
     ratio: String,
     use_gpu: bool,
     video_encoder: Option<String>,
+    codec: Option<String>,
+    resolution: Option<String>,
     single_mode: bool,
     hardware_mode: Option<String>,
 ) -> Result<Value, String> {
@@ -130,6 +133,8 @@ pub async fn start_joining(
     if video_paths.is_empty() { return Err("Không tìm thấy dữ liệu video đầu vào!".to_string()); }
 
     let hw_mode = hardware_mode.unwrap_or_else(|| "max".to_string());
+    let codec = normalized_codec(codec.as_deref());
+    let resolution = normalized_resolution(resolution.as_deref());
     let resource_dir = app.path().resource_dir().map_err(|e| e.to_string())?;
     let ffmpeg_exe = resource_dir.join("resources").join(if cfg!(target_os = "windows") { "ffmpeg.exe" } else { "ffmpeg" });
     let ffprobe_exe = resource_dir.join("resources").join(if cfg!(target_os = "windows") { "ffprobe.exe" } else { "ffprobe" });
@@ -244,22 +249,15 @@ pub async fn start_joining(
             "type": "long",
             "format": "MP4",
             "ratio": ratio,
+            "codec": codec,
+            "resolution": resolution,
             "durationSecs": target_duration,
             "children": children
         })
     }).collect();
     let _ = app.emit("join-scenario", json!({ "scope": "joiner", "scripts": scenario_scripts }));
 
-    let mut encoders_pool = vec!["libx264".to_string()]; 
-    if use_gpu {
-        if let Some(custom_enc) = video_encoder {
-            if !custom_enc.is_empty() { encoders_pool = vec![custom_enc]; }
-        } else if cfg!(target_os = "windows") {
-            encoders_pool = vec!["h264_nvenc".to_string(), "h264_qsv".to_string(), "h264_amf".to_string(), "libx264".to_string()];
-        } else if cfg!(target_os = "macos") {
-            encoders_pool = vec!["h264_videotoolbox".to_string(), "libx264".to_string()];
-        }
-    }
+    let encoders_pool = encoder_candidates(use_gpu, codec, video_encoder);
 
     let mut active_encoder = String::new();
 
@@ -293,21 +291,15 @@ pub async fn start_joining(
             if single_mode { cmd.arg("-i").arg(&group[0]); } 
             else { cmd.args(["-f", "concat", "-safe", "0", "-i"]).arg(&txt_path); }
 
-            let need_re_encode = has_logo || ratio != "original";
+            let need_re_encode = true;
 
             if need_re_encode {
-                let ratio_filter = match ratio.as_str() {
-                    "16:9" => "scale=1920:1080:force_original_aspect_ratio=increase,crop=1920:1080",
-                    "9:16" => "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920",
-                    "3:4" => "scale=1080:1440:force_original_aspect_ratio=increase,crop=1080:1440",
-                    "1:1" => "scale=1080:1080:force_original_aspect_ratio=increase,crop=1080:1080",
-                    "4:3" => "scale=1440:1080:force_original_aspect_ratio=increase,crop=1440:1080",
-                    _ => "scale=trunc(iw/2)*2:trunc(ih/2)*2",
-                };
+                let ratio_filter = video_filter(&ratio, resolution).unwrap_or_else(|| "scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1".to_string());
 
                 if has_logo {
                     cmd.arg("-i").arg(&logo_path);
                     let overlay_params = match logo_position.as_str() {
+                        "center" => "(main_w-overlay_w)/2:(main_h-overlay_h)/2",
                         "top-right" => "main_w-overlay_w-25:25",
                         "bottom-left" => "25:main_h-overlay_h-25",
                         "bottom-right" => "main_w-overlay_w-25:main_h-overlay_h-25",
@@ -316,35 +308,12 @@ pub async fn start_joining(
                     
                     let logo_filter = format!("[1:v]scale={}:-1[maskedlogo]", logo_size);
 
-                    if ratio != "original" { cmd.arg("-filter_complex").arg(format!("[0:v]{}[bg]; {}; [bg][maskedlogo]overlay={}", ratio_filter, logo_filter, overlay_params)); } 
-                    else { cmd.arg("-filter_complex").arg(format!("{}; [0:v][maskedlogo]overlay={}", logo_filter, overlay_params)); }
+                    cmd.arg("-filter_complex").arg(format!("[0:v]{}[bg]; {}; [bg][maskedlogo]overlay={}", ratio_filter, logo_filter, overlay_params));
                 } else {
                     cmd.arg("-vf").arg(ratio_filter);
                 }
 
-                cmd.arg("-c:v").arg(encoder_id).args(["-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k"]);
-
-                match encoder_id {
-                    "h264_nvenc" => {
-                        if hw_mode == "low" { cmd.args(["-preset", "fast", "-b:v", "3000k"]); } 
-                        else if hw_mode == "balanced" { cmd.args(["-preset", "medium", "-b:v", "6000k"]); } 
-                        else { cmd.args(["-preset", "slow", "-b:v", "10000k"]); }
-                    },
-                    "h264_amf" => {
-                        if hw_mode == "low" { cmd.args(["-quality", "speed"]); } else { cmd.args(["-quality", "balanced"]); }
-                    },
-                    "h264_qsv" => {
-                        if hw_mode == "low" { cmd.args(["-preset", "veryfast"]); } else { cmd.args(["-preset", "medium"]); }
-                    },
-                    "h264_videotoolbox" => {
-                        if hw_mode == "low" { cmd.args(["-b:v", "3000k"]); } else { cmd.args(["-b:v", "6000k"]); }
-                    },
-                    _ => {
-                        if hw_mode == "low" { cmd.args(["-preset", "ultrafast", "-crf", "28"]); } 
-                        else if hw_mode == "balanced" { cmd.args(["-preset", "veryfast", "-crf", "25"]); } 
-                        else { cmd.args(["-preset", "fast", "-crf", "23"]); }
-                    }
-                }
+                append_encoder_settings(&mut cmd, encoder_id, &hw_mode);
             } else {
                 cmd.args(["-c", "copy"]);
             }

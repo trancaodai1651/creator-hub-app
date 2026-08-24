@@ -1,8 +1,26 @@
 use std::fs;
 use std::path::Path;
 use serde_json::{json, Value};
+use std::process::Command;
 use tauri_plugin_dialog::DialogExt;
 use tauri::Manager;
+
+#[cfg(target_os = "windows")]
+use std::os::windows::process::CommandExt;
+
+#[tauri::command]
+pub async fn open_external_url(url: String) -> Result<(), String> {
+    if !url.starts_with("https://github.com/") { return Err("Chỉ được mở liên kết GitHub hợp lệ.".to_string()); }
+    #[cfg(target_os = "windows")]
+    {
+        Command::new("cmd").args(["/C", "start", "", &url]).creation_flags(0x08000000).spawn().map_err(|error| error.to_string())?;
+    }
+    #[cfg(target_os = "macos")]
+    { Command::new("open").arg(&url).spawn().map_err(|error| error.to_string())?; }
+    #[cfg(target_os = "linux")]
+    { Command::new("xdg-open").arg(&url).spawn().map_err(|error| error.to_string())?; }
+    Ok(())
+}
 
 #[tauri::command]
 pub async fn get_platform() -> Result<String, String> {
@@ -237,7 +255,7 @@ pub fn get_gpu_name() -> String {
         }
     }
     
-    "Chíp Đồ Họa Hệ Thống".to_string()
+    String::new()
 }
 
 // =======================================================================

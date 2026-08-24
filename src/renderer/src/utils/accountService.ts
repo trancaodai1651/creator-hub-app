@@ -55,6 +55,7 @@ const sanitizePermissions = (permissions: HubPermission[], accessCode?: string) 
 
 const normalizeUserPermissions = (permissions: HubPermission[], accessCodeId?: string) => {
   if (accessCodeId === FULL_USER_ACCESS_CODE_ID) return [...FULL_USER_PERMISSIONS]
+  if (accessCodeId === DEFAULT_ACCESS_CODE_ID || accessCodeId === SECONDARY_ACCESS_CODE_ID) return [...STANDARD_USER_PERMISSIONS]
   return sanitizePermissions(permissions, '')
 }
 

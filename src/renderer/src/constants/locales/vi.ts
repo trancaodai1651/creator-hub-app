@@ -40,7 +40,7 @@ export const vi: Record<string, string> = {
   accessDeniedTitle: "KHÔNG CÓ QUYỀN",
   accessDeniedMessage: "Mã truy cập hiện tại chưa được cấp quyền cho chức năng này.",
   updateAvailable: "CÓ BẢN CẬP NHẬT (v{version})",
-  updateConfirm: "Bạn có muốn tải và cài đặt bản cập nhật không?",
+  updateConfirm: "Nhấn Đồng ý để mở trang GitHub của bản mới nhất. Bạn có thể tải và cài đặt tại đó.",
   updateLatestTitle: "ĐÃ CẬP NHẬT",
   updateLatestMessage: "Creator Hub đang sử dụng phiên bản mới nhất.",
   updateCheckFailed: "KIỂM TRA CẬP NHẬT THẤT BẠI",

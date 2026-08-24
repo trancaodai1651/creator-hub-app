@@ -7,6 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager};
+use super::media_export::{append_encoder_settings, encoder_candidates, normalized_codec, normalized_resolution, target_dimensions, video_filter};
 
 #[cfg(target_os = "windows")]
 use std::os::windows::process::CommandExt;
@@ -33,17 +34,6 @@ fn resolve_binary(app: &AppHandle, name: &str) -> Result<PathBuf, String> {
     Err(format!("Không tìm thấy {name}. Hãy cài FFmpeg hoặc đặt binary vào resources."))
 }
 
-fn ratio_size(ratio: &str) -> Option<(u32, u32)> {
-    match ratio {
-        "16:9" => Some((1920, 1080)),
-        "9:16" => Some((1080, 1920)),
-        "3:4" => Some((1080, 1440)),
-        "4:3" => Some((1440, 1080)),
-        "1:1" => Some((1080, 1080)),
-        _ => None,
-    }
-}
-
 fn probe_duration(ffprobe: &Path, input: &Path) -> f64 {
     let mut command = Command::new(ffprobe);
     hidden(&mut command);
@@ -56,27 +46,15 @@ fn probe_duration(ffprobe: &Path, input: &Path) -> f64 {
 
 fn clamp(value: f64) -> f64 { value.max(0.0).min(1.0) }
 
-fn encoder_candidates(use_gpu: bool, custom: Option<String>) -> Vec<String> {
-    if let Some(value) = custom.filter(|value| !value.trim().is_empty()) { return vec![value]; }
-    if !use_gpu { return vec!["libx264".to_string()]; }
-    if cfg!(target_os = "windows") {
-        vec!["h264_nvenc", "h264_qsv", "h264_amf", "libx264"].into_iter().map(String::from).collect()
-    } else if cfg!(target_os = "macos") {
-        vec!["h264_videotoolbox", "libx264"].into_iter().map(String::from).collect()
-    } else {
-        vec!["libx264".to_string()]
-    }
-}
-
-fn build_filter(ratio: &str, fit_mode: &str, logo_size: i32, x: f64, y: f64) -> String {
-    let base = if let Some((width, height)) = ratio_size(ratio) {
-        if fit_mode == "fit" {
+fn build_filter(ratio: &str, resolution: &str, fit_mode: &str, logo_size: i32, x: f64, y: f64) -> String {
+    let base = if fit_mode == "fit" {
+        if let Some((width, height)) = target_dimensions(ratio, resolution) {
             format!("scale={width}:{height}:force_original_aspect_ratio=decrease,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1")
         } else {
-            format!("scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},setsar=1")
+            video_filter(ratio, resolution).unwrap_or_else(|| "scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1".to_string())
         }
     } else {
-        "scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1".to_string()
+        video_filter(ratio, resolution).unwrap_or_else(|| "scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1".to_string())
     };
     format!("[0:v]{base}[background];[1:v]scale={logo_size}:-1[watermark];[background][watermark]overlay=x='(main_w-overlay_w)*{x:.6}':y='(main_h-overlay_h)*{y:.6}':eof_action=repeat[outv]")
 }
@@ -98,13 +76,15 @@ pub async fn watermark_video(
     logo_size: i32,
     use_gpu: bool,
     video_encoder: Option<String>,
+    codec: Option<String>,
+    resolution: Option<String>,
     hardware_mode: String,
 ) -> Result<Value, String> {
     let input = Path::new(&input_path);
     let logo = Path::new(&logo_path);
     if !input.is_file() { return Err("Không tìm thấy video đầu vào.".to_string()); }
     if !logo.is_file() { return Err("Không tìm thấy ảnh watermark.".to_string()); }
-    if ratio != "original" && ratio_size(&ratio).is_none() { return Err("Tỉ lệ khung hình không hợp lệ.".to_string()); }
+    if ratio != "original" && target_dimensions(&ratio, "original").is_none() { return Err("Tỉ lệ khung hình không hợp lệ.".to_string()); }
     if !["fill", "fit"].contains(&fit_mode.as_str()) { return Err("Chế độ khung hình không hợp lệ.".to_string()); }
     if !(50..=800).contains(&logo_size) { return Err("Kích thước watermark phải từ 50 đến 800 px.".to_string()); }
 
@@ -113,6 +93,8 @@ pub async fn watermark_video(
     let duration = probe_duration(&ffprobe, input);
     if duration <= 0.0 { return Err("Không đọc được thời lượng video đầu vào.".to_string()); }
     let duration_arg = format!("{duration:.3}");
+    let codec = normalized_codec(codec.as_deref());
+    let resolution = normalized_resolution(resolution.as_deref());
     let target_dir = if output_dir.trim().is_empty() {
         input.parent().unwrap_or_else(|| Path::new(".")).to_path_buf()
     } else {
@@ -122,8 +104,8 @@ pub async fn watermark_video(
     let stem = input.file_stem().unwrap_or_default().to_string_lossy();
     let ratio_name = ratio.replace(':', "x");
     let output_path = target_dir.join(format!("WATERMARK_{}_{}.mp4", stem, ratio_name));
-    let filter = build_filter(&ratio, &fit_mode, logo_size, clamp(position_x), clamp(position_y));
-    let mut candidates = encoder_candidates(use_gpu, video_encoder);
+    let filter = build_filter(&ratio, resolution, &fit_mode, logo_size, clamp(position_x), clamp(position_y));
+    let mut candidates = encoder_candidates(use_gpu, codec, video_encoder);
     if candidates.is_empty() { candidates.push("libx264".to_string()); }
     let mut last_error = String::new();
 
@@ -138,18 +120,8 @@ pub async fn watermark_video(
             .args(["-filter_complex", filter.as_str(), "-map", "[outv]", "-map", "0:a?"]);
         if hardware_mode == "low" { command.args(["-threads", "2"]); }
         if hardware_mode == "balanced" { command.args(["-threads", "4"]); }
-        command.args(["-c:v", encoder, "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-shortest", "-t", duration_arg.as_str()]);
-        match encoder.as_str() {
-            "h264_nvenc" => { command.args(["-preset", "p5", "-b:v", "8000k"]); }
-            "h264_qsv" => { command.args(["-preset", "medium", "-b:v", "8000k"]); }
-            "h264_amf" => { command.args(["-quality", "balanced", "-b:v", "8000k"]); }
-            "h264_videotoolbox" => { command.args(["-b:v", "8000k"]); }
-            _ => {
-                if hardware_mode == "low" { command.args(["-preset", "ultrafast", "-crf", "28"]); }
-                else if hardware_mode == "balanced" { command.args(["-preset", "veryfast", "-crf", "25"]); }
-                else { command.args(["-preset", "fast", "-crf", "23"]); }
-            }
-        }
+        append_encoder_settings(&mut command, encoder, &hardware_mode);
+        command.args(["-shortest", "-t", duration_arg.as_str()]);
         command.arg(&output_path).stdout(Stdio::null()).stderr(Stdio::piped());
         let mut child = command.spawn().map_err(|error| error.to_string())?;
         let stderr = child.stderr.take().ok_or_else(|| "Không đọc được tiến trình FFmpeg.".to_string())?;
