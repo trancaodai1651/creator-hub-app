@@ -22,7 +22,12 @@ fn platform_name() -> &'static str {
 }
 
 fn push_cleanup_item(items: &mut Vec<Value>, id: &str, name: &str, description: &str, path: PathBuf, category: &str) {
-    if !path.is_dir() || items.iter().any(|item| item["path"].as_str() == Some(path.to_string_lossy().as_ref())) { return; }
+    if !path.is_dir() { return; }
+    if items.iter().any(|item| {
+        let Some(existing) = item["path"].as_str() else { return false; };
+        let existing_path = Path::new(existing);
+        path == existing_path || path.starts_with(existing_path)
+    }) { return; }
     let size = folder_size(&path);
     if size == 0 { return; }
     items.push(json!({
@@ -39,6 +44,25 @@ fn push_cleanup_item(items: &mut Vec<Value>, id: &str, name: &str, description: 
     }));
 }
 
+fn scan_nested_cache_dirs(root: &Path, depth: u8, items: &mut Vec<Value>) {
+    if depth > 4 || items.len() >= 80 { return; }
+    let Ok(entries) = fs::read_dir(root) else { return; };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(metadata) = fs::symlink_metadata(&path) else { continue; };
+        if !metadata.is_dir() || metadata.file_type().is_symlink() { continue; }
+        let name = path.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
+        if ["cache", "caches", "code cache", "gpucache", "cache_data", "thumbnails", "crashdumps"].iter().any(|marker| name == *marker) {
+            push_cleanup_item(items, &format!("app-cache-{}", items.len() + 1), "Bộ nhớ đệm ứng dụng", "Cache được phát hiện trong thư mục dữ liệu của một phần mềm.", path, "Cache phần mềm");
+            continue;
+        }
+        if !["packages", "windowsapps", "system32", "node_modules"].iter().any(|blocked| name == *blocked) {
+            scan_nested_cache_dirs(&path, depth + 1, items);
+        }
+        if items.len() >= 80 { break; }
+    }
+}
+
 fn collect_cleanup_items() -> Vec<Value> {
     let mut items = Vec::new();
     push_cleanup_item(&mut items, "user-temp", "Tệp tạm của người dùng", "Tệp tạm được ứng dụng tạo trong phiên làm việc.", std::env::temp_dir(), "Tệp tạm");
@@ -51,9 +75,11 @@ fn collect_cleanup_items() -> Vec<Value> {
             push_cleanup_item(&mut items, "chrome-cache", "Bộ nhớ đệm Google Chrome", "Cache trình duyệt trong hồ sơ người dùng hiện tại.", local_app_data.join("Google/Chrome/User Data/Default/Cache/Cache_Data"), "Trình duyệt");
             push_cleanup_item(&mut items, "edge-cache", "Bộ nhớ đệm Microsoft Edge", "Cache trình duyệt trong hồ sơ người dùng hiện tại.", local_app_data.join("Microsoft/Edge/User Data/Default/Cache/Cache_Data"), "Trình duyệt");
             push_cleanup_item(&mut items, "capcut-cache", "Bộ nhớ đệm CapCut", "Cache dựng và xem trước của CapCut, không xóa video dự án.", local_app_data.join("CapCut/User Data/Cache"), "Ứng dụng sáng tạo");
+            scan_nested_cache_dirs(&local_app_data, 0, &mut items);
         }
         if let Some(roaming) = std::env::var_os("APPDATA").map(PathBuf::from) {
             push_cleanup_item(&mut items, "windows-recent", "Lối tắt tệp gần đây", "Chỉ xóa danh sách lối tắt, không xóa tệp gốc.", roaming.join("Microsoft/Windows/Recent"), "Lịch sử người dùng");
+            scan_nested_cache_dirs(&roaming, 0, &mut items);
         }
     } else if cfg!(target_os = "macos") {
         let library = home.join("Library");
