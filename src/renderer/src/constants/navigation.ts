@@ -18,7 +18,7 @@ export const SIDEBAR_TABS: TabItem[] = [
   { id: 'renamer', nameKey: 'fileRenamer', descKey: 'descRenamer', icon: '\u{1F5C2}\u{FE0F}', isWip: true },
   { id: 'installer', nameKey: 'appInstaller', descKey: 'descInstaller', icon: '\u{1F6E0}\u{FE0F}', isWip: true },
   { id: 'uninstaller', nameKey: 'uninstaller', descKey: 'descUninstaller', icon: '\u{274C}', isWip: true },
-  { id: 'cleaner', nameKey: 'cleaner', descKey: 'descCleaner', icon: '\u{1F9F9}', isWip: true },
+  { id: 'cleaner', nameKey: 'cleaner', descKey: 'descCleaner', icon: '\u{1F9F9}', isWip: false },
   { id: 'chatbot', icon: '\u{1F916}', nameKey: 'tabChatbot', descKey: 'descChatbot', isWip: true },
   { id: 'guide', icon: '\u{1F4DA}', nameKey: 'tabGuide', descKey: 'descGuide', isWip: false }
 ]

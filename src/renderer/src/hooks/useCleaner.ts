@@ -5,15 +5,24 @@ import { tauriApi } from '../utils/tauriAdapter'
 export function useCleaner(t: any, setCustomModal: any, activeTab: string) {
   const [junkList, setJunkList] = useState<any[]>([])
   const [selectedJunkIds, setSelectedJunkIds] = useState<string[]>([])
+  const [softwareList, setSoftwareList] = useState<any[]>([])
+  const [securityWarnings, setSecurityWarnings] = useState<any[]>([])
+  const [scanSummary, setScanSummary] = useState<any>({ platform: '', architecture: '', totalBytes: 0, cleanupItems: 0, softwareCount: 0, warningCount: 0 })
   const [isScanningJunk, setIsScanningJunk] = useState(false)
 
   const handleScanJunkFiles = async () => {
     setIsScanningJunk(true)
     try {
       const data: any = await tauriApi.invoke('scan-system-junk') // 🚀
-      if (data && Array.isArray(data)) { 
+      if (data && Array.isArray(data)) {
         setJunkList(data)
-        setSelectedJunkIds(data.map((item: any) => item.id)) 
+        setSelectedJunkIds([])
+      } else if (data) {
+        setJunkList(Array.isArray(data.items) ? data.items : [])
+        setSoftwareList(Array.isArray(data.software) ? data.software : [])
+        setSecurityWarnings(Array.isArray(data.warnings) ? data.warnings : [])
+        setScanSummary({ platform: data.platform || '', architecture: data.architecture || '', ...(data.summary || {}) })
+        setSelectedJunkIds([])
       }
     } catch (err) { console.error(err) } finally { setIsScanningJunk(false) }
   }
@@ -27,7 +36,7 @@ export function useCleaner(t: any, setCustomModal: any, activeTab: string) {
     try {
       const response: any = await tauriApi.invoke('execute-system-clean', { targets }) // 🚀
       setCustomModal({ show: true, title: t('cleanerTitle'), message: response.message })
-      handleScanJunkFiles()
+      await handleScanJunkFiles()
     } catch (err: any) { setCustomModal({ show: true, title: "ERROR", message: String(err) }) } 
     finally { setIsScanningJunk(false) }
   }
@@ -42,5 +51,7 @@ export function useCleaner(t: any, setCustomModal: any, activeTab: string) {
 
   const totalJunkBytes = (junkList || []).filter((j: any) => selectedJunkIds.includes(j.id)).reduce((acc: number, curr: any) => acc + (curr.size || 0), 0)
 
-  return { junkList, selectedJunkIds, setSelectedJunkIds, isScanningJunk, handleScanJunkFiles, handleExecuteCleanJunk, formatBytes, totalJunkBytes }
+  const selectAllJunk = () => setSelectedJunkIds(selectedJunkIds.length === junkList.length ? [] : junkList.map(item => item.id))
+
+  return { junkList, selectedJunkIds, setSelectedJunkIds, softwareList, securityWarnings, scanSummary, selectAllJunk, isScanningJunk, handleScanJunkFiles, handleExecuteCleanJunk, formatBytes, totalJunkBytes }
 }

@@ -24,7 +24,7 @@ const formatHardwareName = (name: string) => {
   return cleanName.replace(/\s+/g, ' ').trim();
 }
 
-export function useJoiner(t: (key: string) => string, setCustomModal: (modal: any) => void, session: HubSession | null = null) {
+export function useJoiner(t: (key: string) => string, setCustomModal: (modal: any) => void, session: HubSession | null = null, groqKey = '') {
   type HighlightSegment = { id: string; videoPath: string; startSecs: number; endSecs: number }
   const [videoList, setVideoList] = useState<string[]>([]) 
   const [minTime, setMinTime] = useState<number>(60)
@@ -52,6 +52,9 @@ export function useJoiner(t: (key: string) => string, setCustomModal: (modal: an
   const [highlightMaxTime, setHighlightMaxTime] = useState<number>(3)
   const [highlightRequirePillar, setHighlightRequirePillar] = useState<boolean>(true)
   const [highlightProcessing, setHighlightProcessing] = useState(false)
+  const [highlightAnalyzing, setHighlightAnalyzing] = useState(false)
+  const [highlightAnalysisMessage, setHighlightAnalysisMessage] = useState('')
+  const [highlightAnalysisMode, setHighlightAnalysisMode] = useState('')
   const [joinScenarioScripts, setJoinScenarioScripts] = useState<any[]>([])
   const [highlightScenarioScripts, setHighlightScenarioScripts] = useState<any[]>([])
 
@@ -170,11 +173,48 @@ export function useJoiner(t: (key: string) => string, setCustomModal: (modal: an
     const files: any[] = await tauriApi.invoke('open_multi_files_dialog')
     const paths = (files || []).map(file => typeof file === 'string' ? file : file?.path).filter(Boolean)
     if (paths.length === 0) return
-    setHighlightSegments(current => {
-      const existing = new Set(current.map(segment => segment.videoPath))
-      const additions = paths.filter((videoPath: string) => !existing.has(videoPath)).map((videoPath: string) => ({ id: crypto.randomUUID(), videoPath, startSecs: 0, endSecs: 60 }))
-      return current.length > 0 ? [...current, ...additions] : additions
-    })
+    setHighlightAnalyzing(true)
+    setHighlightAnalysisMessage('Đang đọc nội dung video và tìm đoạn nổi bật...')
+    const additions: HighlightSegment[] = []
+    let lastMode = ''
+    try {
+      for (let index = 0; index < paths.length; index += 1) {
+        const videoPath = paths[index]
+        setHighlightAnalysisMessage(`Đang phân tích video ${index + 1}/${paths.length}...`)
+        const result: any = await tauriApi.invoke('analyze-highlight-video', {
+          videoPath,
+          apiKey: groqKey,
+          minSecs: 30,
+          maxSecs: 90
+        })
+        const suggestions = Array.isArray(result?.segments) ? result.segments : []
+        lastMode = result?.analysisMode || lastMode
+        if (suggestions.length > 0) {
+          suggestions.forEach((suggestion: any) => {
+            additions.push({
+              id: crypto.randomUUID(),
+              videoPath,
+              startSecs: Number(suggestion.startSecs || 0),
+              endSecs: Number(suggestion.endSecs || 60)
+            })
+          })
+        } else {
+          additions.push({ id: crypto.randomUUID(), videoPath, startSecs: 0, endSecs: 60 })
+        }
+      }
+      setHighlightSegments(current => {
+        const existing = new Set(current.map(segment => `${segment.videoPath}:${segment.startSecs}:${segment.endSecs}`))
+        const uniqueAdditions = additions.filter(segment => !existing.has(`${segment.videoPath}:${segment.startSecs}:${segment.endSecs}`))
+        return [...current, ...uniqueAdditions]
+      })
+      setHighlightAnalysisMode(lastMode)
+      setHighlightAnalysisMessage(`Đã tạo ${additions.length} gợi ý highlight. Bạn có thể chỉnh lại mốc trước khi xuất.`)
+    } catch (error: any) {
+      setHighlightAnalysisMessage(`Không thể tự phân tích: ${error?.message || String(error)}`)
+      setCustomModal({ show: true, title: 'PHÂN TÍCH HIGHLIGHT', message: error?.message || String(error) })
+    } finally {
+      setHighlightAnalyzing(false)
+    }
   }
 
   const addHighlightSegment = () => {
@@ -259,7 +299,7 @@ export function useJoiner(t: (key: string) => string, setCustomModal: (modal: an
     requirePillar, setRequirePillar, useGpu, setUseGpu, outputFolder, setOutputFolder,
     logoPath, setLogoPath, logoPosition, setLogoPosition, logoSize, setLogoSize, logoMode, setLogoMode,
     joinRatio, setJoinRatio, shortVersionEnabled, setShortVersionEnabled, shortDuration, setShortDuration, shortRatio, setShortRatio,
-    highlightSegments, chooseHighlightVideos, addHighlightSegment, updateHighlightSegment, removeHighlightSegment, highlightOutputMode, setHighlightOutputMode, highlightRatio, setHighlightRatio, highlightShortDuration, setHighlightShortDuration, highlightShortRatio, setHighlightShortRatio, highlightProcessingMode, setHighlightProcessingMode, highlightMinTime, setHighlightMinTime, highlightMaxTime, setHighlightMaxTime, highlightRequirePillar, setHighlightRequirePillar, highlightProcessing, handleHighlightExport, joinScenarioScripts, highlightScenarioScripts,
+    highlightSegments, chooseHighlightVideos, addHighlightSegment, updateHighlightSegment, removeHighlightSegment, highlightOutputMode, setHighlightOutputMode, highlightRatio, setHighlightRatio, highlightShortDuration, setHighlightShortDuration, highlightShortRatio, setHighlightShortRatio, highlightProcessingMode, setHighlightProcessingMode, highlightMinTime, setHighlightMinTime, highlightMaxTime, setHighlightMaxTime, highlightRequirePillar, setHighlightRequirePillar, highlightProcessing, highlightAnalyzing, highlightAnalysisMessage, highlightAnalysisMode, handleHighlightExport, joinScenarioScripts, highlightScenarioScripts,
     isProcessing, isPaused, progressMsg, progressPercent,
     singleMode, setSingleMode, hardwareMode, setHardwareMode,
     gpuName, cpuName,

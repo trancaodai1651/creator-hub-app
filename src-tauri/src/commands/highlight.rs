@@ -6,6 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use tauri::{AppHandle, Emitter, Manager};
+use reqwest::Client;
 
 #[cfg(target_os = "windows")]
 use std::os::windows::process::CommandExt;
@@ -46,6 +47,203 @@ fn probe_duration(ffprobe_exe: &Path, video_path: &str) -> f64 {
     command.creation_flags(0x08000000);
     command.args(["-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", video_path]);
     command.output().ok().and_then(|output| String::from_utf8_lossy(&output.stdout).trim().parse::<f64>().ok()).filter(|value| *value > 0.0).unwrap_or(0.0)
+}
+
+fn resolve_media_binary(app: &AppHandle, name: &str) -> Result<PathBuf, String> {
+    let resource_dir = app.path().resource_dir().map_err(|error| error.to_string())?;
+    let resource_root = resource_dir.join("resources");
+    let mut candidates = vec![resource_root.join(name)];
+    if cfg!(target_os = "windows") {
+        candidates.insert(0, resource_root.join(format!("{}.exe", name)));
+    }
+    if let Some(path) = candidates.into_iter().find(|path| path.is_file()) {
+        return Ok(path);
+    }
+    // Development and macOS builds may provide FFmpeg through PATH instead of a bundled binary.
+    Ok(PathBuf::from(name))
+}
+
+#[derive(Clone)]
+struct TranscriptPiece {
+    start: f64,
+    end: f64,
+    text: String,
+}
+
+async fn transcribe_video(
+    ffmpeg_exe: &Path,
+    video_path: &str,
+    api_key: &str,
+) -> Result<Vec<TranscriptPiece>, String> {
+    if !api_key.starts_with("gsk_") {
+        return Ok(Vec::new());
+    }
+
+    let audio_path = std::env::temp_dir().join(format!("creator_hub_highlight_{}.mp3", chrono::Utc::now().timestamp_millis()));
+    let mut extract = Command::new(ffmpeg_exe);
+    #[cfg(target_os = "windows")]
+    extract.creation_flags(0x08000000);
+    let extract_output = extract
+        .args(["-y", "-v", "error", "-i", video_path, "-vn", "-ac", "1", "-ar", "16000", "-c:a", "libmp3lame", "-b:a", "64k"])
+        .arg(&audio_path)
+        .output()
+        .map_err(|error| error.to_string())?;
+    if !extract_output.status.success() {
+        let _ = fs::remove_file(&audio_path);
+        return Ok(Vec::new());
+    }
+
+    let bytes = fs::read(&audio_path).map_err(|error| error.to_string())?;
+    let _ = fs::remove_file(&audio_path);
+    let file = reqwest::multipart::Part::bytes(bytes)
+        .file_name("highlight-audio.mp3")
+        .mime_str("audio/mpeg")
+        .map_err(|error| error.to_string())?;
+    let form = reqwest::multipart::Form::new()
+        .part("file", file)
+        .text("model", "whisper-large-v3")
+        .text("response_format", "verbose_json");
+    let response = Client::new()
+        .post("https://api.groq.com/openai/v1/audio/transcriptions")
+        .bearer_auth(api_key)
+        .multipart(form)
+        .send()
+        .await
+        .map_err(|error| error.to_string())?;
+    if !response.status().is_success() {
+        return Ok(Vec::new());
+    }
+    let payload: Value = response.json().await.map_err(|error| error.to_string())?;
+    Ok(payload["segments"].as_array().map(|segments| {
+        segments.iter().filter_map(|segment| {
+            let start = segment["start"].as_f64()?;
+            let end = segment["end"].as_f64()?.max(start + 0.1);
+            let text = segment["text"].as_str().unwrap_or_default().trim().to_string();
+            if text.is_empty() { None } else { Some(TranscriptPiece { start, end, text }) }
+        }).collect()
+    }).unwrap_or_default())
+}
+
+fn detect_active_ranges(ffmpeg_exe: &Path, video_path: &str, duration: f64) -> Vec<(f64, f64)> {
+    let mut command = Command::new(ffmpeg_exe);
+    #[cfg(target_os = "windows")]
+    command.creation_flags(0x08000000);
+    let output = command
+        .args(["-hide_banner", "-i", video_path, "-af", "silencedetect=noise=-35dB:d=0.7", "-f", "null", "-"])
+        .output();
+    let Ok(output) = output else { return Vec::new(); };
+    let log = String::from_utf8_lossy(&output.stderr);
+    let mut ranges = Vec::new();
+    let mut cursor = 0.0;
+    let mut silence_start = None;
+    for line in log.lines() {
+        if let Some(value) = line.split("silence_start:").nth(1).and_then(|part| part.trim().parse::<f64>().ok()) {
+            silence_start = Some(value.clamp(0.0, duration));
+        }
+        if let Some(value) = line.split("silence_end:").nth(1).and_then(|part| part.split_whitespace().next()).and_then(|part| part.parse::<f64>().ok()) {
+            let end = value.clamp(0.0, duration);
+            if let Some(start) = silence_start.take() {
+                if start - cursor >= 1.0 { ranges.push((cursor, start)); }
+            }
+            cursor = end.max(cursor);
+        }
+    }
+    if duration - cursor >= 1.0 { ranges.push((cursor, duration)); }
+    ranges
+}
+
+fn highlight_score(text: &str) -> f64 {
+    let lowered = text.to_lowercase();
+    let keywords = ["quan trọng", "bất ngờ", "bí mật", "lưu ý", "tốt nhất", "mẹo", "giá", "giảm", "khuyến mãi", "đặc biệt", "important", "secret", "tip", "best", "sale"];
+    let keyword_bonus = keywords.iter().filter(|keyword| lowered.contains(**keyword)).count() as f64 * 0.12;
+    (0.25 + (text.chars().count() as f64 / 260.0) + keyword_bonus).min(1.0)
+}
+
+fn build_auto_candidates(pieces: &[TranscriptPiece], duration: f64, min_secs: f64, max_secs: f64) -> Vec<Value> {
+    let target = ((min_secs + max_secs) / 2.0).clamp(20.0, 90.0);
+    let mut candidates: Vec<(f64, f64, f64, String)> = pieces.iter().map(|piece| {
+        let start = (piece.start - 8.0).max(0.0);
+        let end = (start + target).max(piece.end).min(duration.max(start + 0.5));
+        (start, end, highlight_score(&piece.text), piece.text.clone())
+    }).collect();
+    candidates.sort_by(|left, right| right.2.partial_cmp(&left.2).unwrap_or(std::cmp::Ordering::Equal));
+    let mut selected = Vec::new();
+    for candidate in candidates {
+        if selected.iter().any(|item: &(f64, f64, f64, String)| (item.0 - candidate.0).abs() < target * 0.45) { continue; }
+        selected.push(candidate);
+        if selected.len() >= 6 { break; }
+    }
+    selected.sort_by(|left, right| left.0.partial_cmp(&right.0).unwrap_or(std::cmp::Ordering::Equal));
+    selected.into_iter().enumerate().map(|(index, (start, end, score, text))| json!({
+        "id": format!("auto-{}", index + 1),
+        "startSecs": start,
+        "endSecs": end,
+        "score": score,
+        "reason": "Đoạn có mật độ lời nói và từ khóa nổi bật.",
+        "text": text,
+    })).collect()
+}
+
+fn build_audio_candidates(ranges: &[(f64, f64)], duration: f64, min_secs: f64, max_secs: f64) -> Vec<Value> {
+    let target = ((min_secs + max_secs) / 2.0).clamp(20.0, 90.0);
+    let mut result = Vec::new();
+    for (index, (start, end)) in ranges.iter().enumerate() {
+        let mut cursor = *start;
+        while cursor < *end && result.len() < 6 {
+            let segment_end = (cursor + target).min(*end).min(duration);
+            if segment_end - cursor >= min_secs.min(20.0) {
+                result.push(json!({
+                    "id": format!("audio-{}", index + result.len() + 1),
+                    "startSecs": cursor,
+                    "endSecs": segment_end,
+                    "score": ((segment_end - cursor) / target).min(1.0),
+                    "reason": "Đoạn có âm thanh liên tục, ít khoảng lặng.",
+                    "text": "",
+                }));
+            }
+            cursor += target;
+        }
+    }
+    if result.is_empty() && duration > 0.0 {
+        let end = duration.min(target);
+        result.push(json!({ "id": "fallback-1", "startSecs": 0.0, "endSecs": end, "score": 0.2, "reason": "Không đọc được lời thoại, dùng đoạn đầu làm gợi ý.", "text": "" }));
+    }
+    result
+}
+
+#[tauri::command]
+pub async fn analyze_highlight_video(
+    app: AppHandle,
+    video_path: String,
+    api_key: Option<String>,
+    min_secs: Option<f64>,
+    max_secs: Option<f64>,
+) -> Result<Value, String> {
+    let path = Path::new(&video_path);
+    if !path.is_file() { return Err("Không tìm thấy video cần phân tích.".to_string()); }
+    let ffmpeg_exe = resolve_media_binary(&app, "ffmpeg")?;
+    let ffprobe_exe = resolve_media_binary(&app, "ffprobe")?;
+    let duration = probe_duration(&ffprobe_exe, &video_path);
+    if duration <= 0.0 { return Err("Không đọc được thời lượng video.".to_string()); }
+    let min_secs = min_secs.unwrap_or(30.0).clamp(10.0, 600.0);
+    let max_secs = max_secs.unwrap_or(90.0).max(min_secs).clamp(min_secs, 900.0);
+    let transcript = transcribe_video(&ffmpeg_exe, &video_path, api_key.as_deref().unwrap_or_default()).await.unwrap_or_default();
+    let (segments, mode, transcript_text) = if transcript.is_empty() {
+        (build_audio_candidates(&detect_active_ranges(&ffmpeg_exe, &video_path, duration), duration, min_secs, max_secs), "âm thanh và khoảng lặng", String::new())
+    } else {
+        let text = transcript.iter().map(|piece| piece.text.as_str()).collect::<Vec<_>>().join(" ");
+        (build_auto_candidates(&transcript, duration, min_secs, max_secs), "Whisper AI", text)
+    };
+    Ok(json!({
+        "success": true,
+        "videoPath": video_path,
+        "durationSecs": duration,
+        "analysisMode": mode,
+        "transcriptAvailable": !transcript_text.is_empty(),
+        "transcript": transcript_text,
+        "segments": segments,
+        "message": if transcript_text.is_empty() { "Đã phân tích âm thanh và khoảng lặng để tạo gợi ý highlight." } else { "Đã đọc nội dung lời thoại bằng Whisper và tạo gợi ý highlight." }
+    }))
 }
 
 fn append_encoder_settings(command: &mut Command, encoder: &str, hardware_mode: &str) {

@@ -71,7 +71,7 @@ export default function App() {
     return value
   }
 
-  const joiner = useJoiner(t, setCustomModal, session)
+  const joiner = useJoiner(t, setCustomModal, session, groqKey)
   const dl = useDownloader(t, setCustomModal, session)
   const conv = useConverter(t, setCustomModal, groqKey)
   const tts = useTts(t, setCustomModal, activeTab, geminiKey)

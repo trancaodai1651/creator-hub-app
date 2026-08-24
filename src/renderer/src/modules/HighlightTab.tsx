@@ -59,7 +59,7 @@ export const HighlightTab: React.FC<HighlightTabProps> = ({ joiner, isDark }) =>
           <h1 className="mt-1 truncate text-2xl font-semibold sm:text-3xl">Cắt đoạn nổi bật</h1>
           <p className="mt-1 max-w-2xl text-sm opacity-60">Chọn các mốc từ video dài, sau đó xuất thành một hoặc nhiều video mới.</p>
         </div>
-        <div className={`rounded-full border px-3 py-2 text-xs ${isDark ? 'border-white/10 bg-white/[0.06]' : 'border-zinc-200 bg-white/85'}`}><span className="mr-2 inline-block h-2 w-2 rounded-full bg-blue-500" />{joiner.highlightSegments.length} đoạn đã chọn</div>
+        <div className="flex flex-wrap items-center justify-end gap-2"><div className={`rounded-full border px-3 py-2 text-xs ${isDark ? 'border-white/10 bg-white/[0.06]' : 'border-zinc-200 bg-white/85'}`}><span className="mr-2 inline-block h-2 w-2 rounded-full bg-blue-500" />{joiner.highlightSegments.length} đoạn đã chọn</div>{joiner.highlightAnalysisMode && <span className={`rounded-full border px-3 py-2 text-xs ${isDark ? 'border-white/10 bg-white/[0.06]' : 'border-zinc-200 bg-white/85'}`}>Phân tích: {joiner.highlightAnalysisMode}</span>}</div>
       </header>
 
       <div className="custom-scrollbar min-h-0 flex-1 overflow-y-auto pr-1">
@@ -67,10 +67,10 @@ export const HighlightTab: React.FC<HighlightTabProps> = ({ joiner, isDark }) =>
           <section className={panelClass(isDark)}>
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-current/10 pb-4">
               <div><h2 className="text-base font-semibold">Nguồn video dài</h2><p className="mt-1 text-xs opacity-55">Có thể chọn nhiều tệp và tạo nhiều đoạn trên cùng một tệp.</p></div>
-              <button type="button" onClick={() => void joiner.chooseHighlightVideos()} className="rounded-2xl bg-blue-500 px-4 py-2.5 text-xs font-semibold text-white shadow-lg shadow-blue-500/20 transition hover:-translate-y-0.5 hover:bg-blue-600">+ Chọn video</button>
+              <button type="button" disabled={joiner.highlightAnalyzing} onClick={() => void joiner.chooseHighlightVideos()} className="rounded-2xl bg-blue-500 px-4 py-2.5 text-xs font-semibold text-white shadow-lg shadow-blue-500/20 transition hover:-translate-y-0.5 hover:bg-blue-600 disabled:cursor-wait disabled:opacity-50">{joiner.highlightAnalyzing ? 'ĐANG ĐỌC VIDEO...' : '+ Chọn video'}</button>
             </div>
 
-            <div className="mt-4 space-y-3">
+            <div className="mt-4 space-y-3">{joiner.highlightAnalysisMessage && <div className={`rounded-2xl border px-4 py-3 text-xs ${isDark ? 'border-blue-400/20 bg-blue-400/10' : 'border-blue-200 bg-blue-50 text-blue-800'}`}><span className={joiner.highlightAnalyzing ? 'animate-pulse' : ''}>{joiner.highlightAnalysisMessage}</span>{joiner.highlightAnalysisMode === 'âm thanh và khoảng lặng' && <span className="mt-1 block opacity-70">Chưa có bản chép lời, ứng dụng dùng âm thanh và khoảng lặng để tạo gợi ý.</span>}</div>}
               {joiner.highlightSegments.length > 0 && <div className="max-h-[min(56vh,620px)] space-y-3 overflow-y-auto pr-1 custom-scrollbar">
                 {joiner.highlightSegments.map((segment: any, index: number) => <div key={segment.id} className={`grid gap-3 rounded-2xl border p-3 sm:grid-cols-[minmax(0,1fr)_110px_110px_42px] sm:items-end ${isDark ? 'border-white/10 bg-white/[0.045]' : 'border-zinc-200 bg-zinc-50/85'}`}>
                   <label className="min-w-0 text-[11px] font-medium opacity-70">Đoạn {index + 1}<select value={segment.videoPath} onChange={event => joiner.updateHighlightSegment(segment.id, { videoPath: event.target.value })} className={`${fieldClass(isDark)} truncate`}><option value={segment.videoPath}>{fileName(segment.videoPath)}</option>{joiner.highlightSegments.filter((item: any) => item.videoPath !== segment.videoPath).map((item: any) => <option key={item.videoPath} value={item.videoPath}>{fileName(item.videoPath)}</option>)}</select></label>
@@ -80,7 +80,7 @@ export const HighlightTab: React.FC<HighlightTabProps> = ({ joiner, isDark }) =>
                 </div>)}
               </div>}
 
-              {joiner.highlightSegments.length === 0 && <button type="button" onClick={() => void joiner.chooseHighlightVideos()} className={`flex min-h-[min(42vh,420px)] w-full flex-col items-center justify-center rounded-3xl border border-dashed text-center transition hover:border-blue-400 hover:bg-blue-500/5 ${isDark ? 'border-white/15' : 'border-zinc-300'}`}><span className="flex h-14 w-14 items-center justify-center rounded-2xl bg-blue-500/10 text-2xl text-blue-500">✂</span><span className="mt-4 text-sm font-semibold">Chọn video dài để bắt đầu</span><span className="mt-1 text-xs opacity-55">Mỗi đoạn có mốc bắt đầu và kết thúc riêng.</span></button>}
+              {joiner.highlightSegments.length === 0 && <button type="button" disabled={joiner.highlightAnalyzing} onClick={() => void joiner.chooseHighlightVideos()} className={`flex min-h-[min(42vh,420px)] w-full flex-col items-center justify-center rounded-3xl border border-dashed text-center transition hover:border-blue-400 hover:bg-blue-500/5 disabled:cursor-wait disabled:opacity-60 ${isDark ? 'border-white/15' : 'border-zinc-300'}`}><span className="flex h-14 w-14 items-center justify-center rounded-2xl bg-blue-500/10 text-2xl text-blue-500">✂</span><span className="mt-4 text-sm font-semibold">{joiner.highlightAnalyzing ? 'Đang đọc nội dung video...' : 'Chọn video dài để bắt đầu'}</span><span className="mt-1 text-xs opacity-55">Ứng dụng sẽ tự tìm các khoảng thời gian nổi bật để bạn duyệt.</span></button>}
               <button type="button" disabled={joiner.highlightSegments.length === 0} onClick={joiner.addHighlightSegment} className="rounded-2xl border border-current/10 px-4 py-2.5 text-xs font-semibold transition hover:bg-black/5 disabled:cursor-not-allowed disabled:opacity-40 dark:hover:bg-white/10">+ Thêm đoạn khác</button>
             </div>
           </section>
