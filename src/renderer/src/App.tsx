@@ -45,6 +45,7 @@ const getInitialThemeSetting = (): 'dark' | 'light' | 'system' => {
 
 export default function App() {
   const [activeTab, setActiveTab] = useState('home')
+  const [mobileNavOpen, setMobileNavOpen] = useState(false)
   const [session, setSession] = useState<HubSession | null>(() => accountService.getSession())
   const [platform, setPlatform] = useState('win32')
   const [language, setLanguage] = useState<'vi' | 'en'>(() => (localStorage.getItem('hub_lang') as 'vi' | 'en') || 'vi')
@@ -172,6 +173,7 @@ export default function App() {
       return
     }
     setActiveTab(tabId)
+    setMobileNavOpen(false)
   }
 
   const handleCheckUpdate = async (isManual = false) => {
@@ -233,10 +235,10 @@ export default function App() {
   if (!session) return <AuthScreen isDark={isDark} onThemeToggle={() => setThemeSetting(value => value === 'dark' ? 'light' : 'dark')} onAuthenticated={setSession} />
 
   return (
-    <div className={`creator-app flex h-screen min-h-0 flex-col overflow-hidden transition-colors duration-500 ${colors.c_bgMain}`}>
+    <div className={`creator-app bankdash-shell flex h-screen min-h-0 flex-col overflow-hidden transition-colors duration-500 ${colors.c_bgMain}`}>
       <SplashScreen bootState={bootState} bootProgress={bootProgress} isDark={isDark} t={t} logo={virtualLogoDataUri} />
 
-      <header className={`glass-header app-titlebar relative z-50 flex h-14 shrink-0 items-center justify-between border-b pl-0 pr-3 select-none sm:pr-5 ${isDark ? 'text-white' : 'text-zinc-900'}`} style={{ WebkitAppRegion: 'drag' } as any}>
+      <header className={`glass-header app-titlebar bankdash-topbar relative z-50 flex h-14 shrink-0 items-center justify-between border-b pl-0 pr-3 select-none sm:pr-5 ${isDark ? 'text-white' : 'text-zinc-900'}`} style={{ WebkitAppRegion: 'drag' } as any}>
         <div className="flex h-full min-w-0 items-center gap-3 sm:gap-4">
           <div className="window-controls" style={{ WebkitAppRegion: 'no-drag' } as any}>
             <button aria-label="Close" onClick={() => tauriApi.invoke('close_window').catch(() => {})} className="glass-control glass-hover flex h-full w-10 items-center justify-center text-zinc-400 hover:bg-red-500 hover:text-white sm:w-12" title="Close"><span className="text-lg">×</span></button>
@@ -258,39 +260,40 @@ export default function App() {
         </div>
       </header>
 
-      <div className="flex min-h-0 flex-1 gap-3 overflow-hidden bg-transparent p-3 sm:gap-4 sm:p-4">
-        <aside className={`glass-panel hidden w-[250px] shrink-0 flex-col rounded-2xl border p-3 md:flex xl:w-[270px] ${colors.c_borderT}`}>
-          <button onClick={() => handleTabChange('home')} data-glass-hover data-glass-active={activeTab === 'home'} className={`glass-nav-item glass-hover mb-2 flex items-center gap-3 rounded-xl px-3 py-3 text-sm font-bold ${activeTab === 'home' ? 'text-white' : isDark ? 'text-zinc-300' : 'text-zinc-600'}`}><span className="text-lg">⌂</span><span>{t('dashboard')}</span></button>
+      <div className="bankdash-body flex min-h-0 flex-1 gap-3 overflow-hidden bg-transparent p-3 sm:gap-4 sm:p-4">
+        <aside className={`glass-panel bankdash-sidebar hidden w-[250px] shrink-0 flex-col rounded-2xl border p-3 md:flex xl:w-[270px] ${colors.c_borderT}`}>
+          <button onClick={() => handleTabChange('home')} data-glass-hover data-glass-active={activeTab === 'home'} className={`glass-nav-item bankdash-nav-button glass-hover mb-2 flex items-center gap-3 rounded-xl px-3 py-3 text-sm font-bold ${activeTab === 'home' ? 'text-white' : isDark ? 'text-zinc-300' : 'text-zinc-600'}`}><span className="text-lg">⌂</span><span>{t('dashboard')}</span></button>
           <nav className="custom-scrollbar min-h-0 flex-1 space-y-1 overflow-y-auto">
             {navigationTabs.map(tab => {
               const isActive = activeTab === tab.id
               const isPermissionLocked = !canAccessTab(tab.id)
               const isLocked = Boolean(tab.isWip) || isPermissionLocked
-              return <button key={tab.id} disabled={isLocked} onClick={() => handleTabChange(tab.id)} data-glass-hover data-glass-active={isActive} className={`glass-nav-item glass-hover flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-sm font-bold ${isLocked ? 'cursor-not-allowed opacity-45' : isActive ? 'text-white' : isDark ? 'text-zinc-300' : 'text-zinc-600'}`}><span className="w-6 shrink-0 text-center text-lg">{tab.icon}</span><span className="min-w-0 flex-1 truncate">{t(tab.nameKey)}</span>{isLocked && <span className="text-[8px] font-black uppercase text-amber-500">{isPermissionLocked ? 'KHÓA' : 'ĐANG PHÁT TRIỂN'}</span>}</button>
+              return <button key={tab.id} disabled={isLocked} onClick={() => handleTabChange(tab.id)} data-glass-hover data-glass-active={isActive} className={`glass-nav-item bankdash-nav-button glass-hover flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-sm font-bold ${isLocked ? 'cursor-not-allowed opacity-45' : isActive ? 'text-white' : isDark ? 'text-zinc-300' : 'text-zinc-600'}`}><span className="w-6 shrink-0 text-center text-lg">{tab.icon}</span><span className="min-w-0 flex-1 truncate">{t(tab.nameKey)}</span>{isLocked && <span className="text-[8px] font-black uppercase text-amber-500">{isPermissionLocked ? 'KHÓA' : 'ĐANG PHÁT TRIỂN'}</span>}</button>
             })}
           </nav>
         </aside>
 
-        <main className="flex min-w-0 min-h-0 flex-1 flex-col overflow-hidden">
-          <div className="mb-3 flex items-center gap-2 md:hidden">
-            <select aria-label="Chọn công cụ" value={activeTab} onChange={event => handleTabChange(event.target.value)} data-glass-hover className={`glass-input glass-hover min-w-0 flex-1 rounded-xl border px-3 py-2.5 text-sm font-bold outline-none ${colors.c_borderT}`}>
-              <option value="home">{t('dashboard')}</option>
-              {navigationTabs.map(tab => <option key={tab.id} value={tab.id} disabled={Boolean(tab.isWip) || !canAccessTab(tab.id)}>{t(tab.nameKey)}{tab.isWip ? ' - ĐANG PHÁT TRIỂN' : !canAccessTab(tab.id) ? ' - KHÓA' : ''}</option>)}
-            </select>
+        <main className="bankdash-main flex min-w-0 min-h-0 flex-1 flex-col overflow-hidden">
+          <div className="bankdash-mobile-nav mb-3 flex items-center gap-3 md:hidden">
+            <button type="button" aria-label="Mở menu" onClick={() => setMobileNavOpen(true)} className="bankdash-icon-button glass-button">☰</button>
+            <div className="min-w-0 flex-1"><p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-400">Creator Hub</p><p className="truncate text-base font-semibold">{activeTab === 'home' ? t('dashboard') : (navigationTabs.find(tab => tab.id === activeTab) ? t(navigationTabs.find(tab => tab.id === activeTab)!.nameKey) : t('dashboard'))}</p></div>
+            <span className="bankdash-avatar bankdash-avatar-small">{session.displayName.slice(0, 1).toUpperCase()}</span>
           </div>
 
+          {mobileNavOpen && <div className="bankdash-mobile-drawer fixed inset-0 z-[80] md:hidden"><button type="button" aria-label="Đóng menu" onClick={() => setMobileNavOpen(false)} className="absolute inset-0 bg-slate-950/30 backdrop-blur-sm" /><aside className={`bankdash-sidebar relative z-10 flex h-full w-[min(84vw,300px)] flex-col border-r p-4 ${isDark ? 'bg-[#172033]' : 'bg-white'}`}><div className="mb-6 flex items-center justify-between"><span className="text-sm font-semibold">Creator Hub</span><button type="button" aria-label="Đóng menu" onClick={() => setMobileNavOpen(false)} className="bankdash-icon-button glass-button">×</button></div><button onClick={() => handleTabChange('home')} data-glass-active={activeTab === 'home'} className="bankdash-nav-button flex items-center gap-3 rounded-xl px-3 py-3 text-left text-sm font-semibold"><span>⌂</span><span>{t('dashboard')}</span></button><nav className="custom-scrollbar mt-2 min-h-0 flex-1 space-y-1 overflow-y-auto">{navigationTabs.map(tab => { const isLocked = Boolean(tab.isWip) || !canAccessTab(tab.id); return <button key={tab.id} disabled={isLocked} onClick={() => handleTabChange(tab.id)} data-glass-active={activeTab === tab.id} className="bankdash-nav-button flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-sm font-semibold"><span className="w-6 text-center">{tab.icon}</span><span className="min-w-0 flex-1 truncate">{t(tab.nameKey)}</span>{isLocked && <span className="text-[9px] font-semibold text-amber-500">DEV</span>}</button> })}</nav></aside></div>}
+
           {activeTab === 'home' ? (
-            <div className="custom-scrollbar min-h-0 flex-1 overflow-y-auto pr-0.5">
-              <section className="mb-5 px-1 pt-2 sm:mb-6 sm:px-2 sm:pt-4">
+            <div className="bankdash-scroll custom-scrollbar min-h-0 flex-1 overflow-y-auto pr-0.5">
+              <section className="bankdash-page-heading mb-5 px-1 pt-2 sm:mb-6 sm:px-2 sm:pt-4">
                 <p className={`mb-2 text-[10px] font-black uppercase tracking-[0.22em] ${colors.c_textSub}`}>{t('workspaceLabel')}</p>
                 <h1 className="max-w-2xl text-3xl font-black leading-tight tracking-tight text-red-500 sm:text-4xl">{t('welcome')}</h1>
                 <p className={`mt-2 max-w-2xl text-sm leading-relaxed ${colors.c_textSub}`}>{t('workspaceHint')}</p>
               </section>
-              <div className="grid grid-cols-[repeat(auto-fit,minmax(230px,1fr))] gap-3 sm:gap-4">
+              <div className="bankdash-tool-grid grid grid-cols-[repeat(auto-fit,minmax(230px,1fr))] gap-3 sm:gap-4">
                 {navigationTabs.map((tab: any, index: number) => {
                   const isPermissionLocked = !canAccessTab(tab.id)
                   const isLocked = Boolean(tab.isWip) || isPermissionLocked
-                  return <button key={tab.id} disabled={isLocked} onClick={() => handleTabChange(tab.id)} data-glass-hover className={`glass-card glass-hover group relative flex min-h-[155px] flex-col justify-between overflow-hidden rounded-2xl border p-5 text-left opacity-0 animate-fade-in-up duration-300 ${isLocked ? 'cursor-not-allowed opacity-45' : `cursor-pointer ${isDark ? 'text-white' : 'text-zinc-800'}`}`} style={{ animationDelay: `${index * 35}ms` }}>
+                  return <button key={tab.id} disabled={isLocked} onClick={() => handleTabChange(tab.id)} data-glass-hover className={`bankdash-tool-card glass-card glass-hover group relative flex min-h-[155px] flex-col justify-between overflow-hidden rounded-2xl border p-5 text-left opacity-0 animate-fade-in-up duration-300 ${isLocked ? 'cursor-not-allowed opacity-45' : `cursor-pointer ${isDark ? 'text-white' : 'text-zinc-800'}`}`} style={{ animationDelay: `${index * 35}ms` }}>
                     <div className="flex items-start justify-between"><span className={`flex h-11 w-11 items-center justify-center rounded-xl text-2xl ${isDark ? 'bg-zinc-800/70' : 'bg-zinc-100'}`}>{tab.icon}</span>{isLocked && <span className="rounded-full bg-amber-500/10 px-2 py-1 text-[9px] font-black uppercase tracking-widest text-amber-500">{isPermissionLocked ? 'KHÓA' : 'ĐANG PHÁT TRIỂN'}</span>}</div>
                     <div><h2 className="text-base font-black text-red-500">{t(tab.nameKey)}</h2><p className={`mt-1 text-xs leading-relaxed ${colors.c_textSub}`}>{t(tab.descKey)}</p></div>
                   </button>
