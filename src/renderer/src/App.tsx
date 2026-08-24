@@ -20,6 +20,7 @@ import { ChatbotTab } from './modules/ChatbotTab'
 import { PublisherTab } from './modules/PublisherTab'
 import { AuthScreen } from './modules/AuthScreen'
 import { AdminTab } from './modules/AdminTab'
+import { WatermarkTab } from './modules/watermark/WatermarkTab'
 import { useJoiner } from './hooks/useJoiner'
 import { useDownloader } from './hooks/useDownloader'
 import { useConverter } from './hooks/useConverter'
@@ -30,6 +31,7 @@ import { useUninstaller } from './hooks/useUninstaller'
 import { useCleaner } from './hooks/useCleaner'
 import { useChatbot } from './hooks/useChatbot'
 import { usePublisher } from './hooks/usePublisher'
+import { useWatermark } from './hooks/watermark/useWatermark'
 import { tauriApi } from './utils/tauriAdapter'
 import { accountService, hasPermission } from './utils/accountService'
 import type { HubPermission, HubSession } from './types/auth'
@@ -81,6 +83,7 @@ export default function App() {
   const clean = useCleaner(t, setCustomModal, activeTab)
   const chat = useChatbot(t, setCustomModal, groqKey)
   const pub = usePublisher(setCustomModal)
+  const watermark = useWatermark(setCustomModal, session)
 
   useEffect(() => {
     tauriApi.invoke('get-platform').then((result: any) => result && setPlatform(result)).catch(() => {})
@@ -217,6 +220,7 @@ export default function App() {
   const renderTab = () => {
     if (activeTab === 'joiner') return <JoinerTab joiner={joiner} isDark={isDark} canUseShortVersion={hasPermission(session, 'short_export')} />
     if (activeTab === 'highlight') return <HighlightTab joiner={joiner} isDark={isDark} />
+    if (activeTab === 'watermark') return <WatermarkTab watermark={watermark} isDark={isDark} />
     if (activeTab === 'downloader') return <DownloaderTab dl={dl} t={t} colors={colors} />
     if (activeTab === 'converter') return <ConverterTab conv={conv} t={t} colors={colors} isDark={isDark} />
     if (activeTab === 'tts') return <TtsTab tts={tts} t={t} colors={colors} />

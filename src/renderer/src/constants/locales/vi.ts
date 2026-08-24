@@ -5,6 +5,7 @@ export const vi: Record<string, string> = {
   dashboard: "Tổng quan", 
   videoJoiner: "Gộp Video",
   highlightCutter: "Cắt đoạn nổi bật",
+  watermark: "Đóng dấu Watermark",
   videoDownloader: "Tải Video",
   fileConverter: "Chuyển Định Dạng",
   appTts: "Giọng đọc AI",
@@ -47,6 +48,7 @@ export const vi: Record<string, string> = {
   // --- Mô tả Bento Grid (Trang chủ) ---
   descJoiner: "Ghép nối nhiều tệp video thành một tệp hoàn chỉnh nhanh chóng.",
   descHighlight: "Cắt một hoặc nhiều đoạn từ video dài thành các video mới.",
+  descWatermark: "Đặt watermark theo mọi tỉ lệ, xem trước và kéo đến vị trí tùy ý.",
   descDownloader: "Tải xuống video chất lượng cao từ các nền tảng mạng xã hội.",
   descConverter: "Đổi đuôi Media và ép phụ đề/trích xuất sub AI.",
   descTts: "Tạo giọng đọc OmniVoice theo kịch bản sản phẩm.",

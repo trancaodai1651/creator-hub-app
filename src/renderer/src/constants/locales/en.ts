@@ -5,6 +5,7 @@ export const en: Record<string, string> = {
   dashboard: "Dashboard",
   videoJoiner: "Video Joiner",
   highlightCutter: "Highlight Cutter",
+  watermark: "Watermark",
   videoDownloader: "Video Downloader",
   fileConverter: "File Converter",
   appTts: "AI Voice (TTS)",
@@ -51,6 +52,7 @@ export const en: Record<string, string> = {
   // --- Bento Grid Descriptions ---
   descJoiner: "Quickly merge multiple video files into one.",
   descHighlight: "Cut one or more segments from long videos into new exports.",
+  descWatermark: "Place a watermark on every ratio with preview and drag positioning.",
   descDownloader: "Download high-quality videos from social media.",
   descConverter: "Convert media formats and embed/extract AI subtitles.",
   descTts: "Create OmniVoice audio from a product script.",

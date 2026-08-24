@@ -77,6 +77,7 @@ fn main() {
             commands::short_export::export_short_version,
             commands::highlight::analyze_highlight_video,
             commands::highlight::export_highlights,
+            commands::watermark::watermark_video,
             commands::converter::convert_file,
             commands::publisher::select_publisher_video_file,
             commands::publisher::setup_publisher_account,
