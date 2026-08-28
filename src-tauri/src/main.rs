@@ -48,9 +48,11 @@ fn main() {
             // 🚀 ĐÃ KHAI BÁO ĐẦY ĐỦ CÁC HÀM DIALOG ĐỂ KHÔNG BỊ TRƠ NÚT BẤM
             commands::system::get_platform,
             commands::system::scan_folder,
+            commands::system::scan_video_folder,
             commands::system::open_folder_dialog,      
             commands::system::open_file_dialog,        
             commands::system::open_multi_files_dialog,
+            commands::system::select_video_files,
             commands::system::open_logo_dialog,
             commands::system::select_video_file,
             commands::system::minimize_window,

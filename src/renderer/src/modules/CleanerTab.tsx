@@ -10,7 +10,7 @@ const bytes = (value: number) => {
   return `${size.toFixed(size >= 10 || index === 0 ? 0 : 1)} ${units[index]}`
 }
 
-export const CleanerTab: React.FC<{ clean: any, t: any, colors: any, isDark: boolean }> = ({ clean, isDark }) => {
+export const CleanerTab: React.FC<{ clean: any, t: any, colors: any, isDark: boolean }> = ({ clean, t, isDark }) => {
   const allSelected = clean.junkList.length > 0 && clean.selectedJunkIds.length === clean.junkList.length
   const surface = isDark ? 'border-white/10 bg-white/[0.05]' : 'border-zinc-200 bg-white'
   const muted = isDark ? 'text-slate-300/70' : 'text-slate-500'
@@ -23,7 +23,7 @@ export const CleanerTab: React.FC<{ clean: any, t: any, colors: any, isDark: boo
           <h1 className="mt-1 text-2xl font-semibold sm:text-3xl">Dọn rác hệ thống</h1>
           <p className={`mt-1 max-w-3xl text-sm ${muted}`}>Quét cache và tệp tạm theo đúng nền tảng Windows, macOS Intel, Apple Silicon và Linux. Phần mềm đáng nghi chỉ được cảnh báo để bạn tự xác minh.</p>
         </div>
-        <div className={`rounded-full border px-3 py-2 text-xs ${surface}`}>Nền tảng: <strong>{clean.scanSummary.platform || 'đang nhận diện'}{clean.scanSummary.architecture ? ` · ${clean.scanSummary.architecture}` : ''}</strong></div>
+        <div className="flex flex-wrap items-center gap-2"><div className={`rounded-full border px-3 py-2 text-xs ${surface}`}>Nền tảng: <strong>{clean.scanSummary.platform || 'đang nhận diện'}{clean.scanSummary.architecture ? ` · ${clean.scanSummary.architecture}` : ''}</strong></div><button type="button" onClick={() => void clean.handleExecuteCleanJunk()} disabled={clean.isScanningJunk || clean.selectedJunkIds.length === 0} className="rounded-full bg-blue-500 px-4 py-2.5 text-xs font-semibold text-white shadow-lg shadow-blue-500/20 transition hover:bg-blue-600 disabled:cursor-not-allowed disabled:opacity-40">{t('cleanerCleanSelected')}</button></div>
       </header>
 
       <div className="grid gap-3 sm:grid-cols-3">

@@ -9,17 +9,22 @@ export const DEFAULT_ACCESS_CODE = '1651'
 export const DEFAULT_ACCESS_CODE_ID = 'default-access-code'
 export const SECONDARY_ACCESS_CODE = '1231'
 export const SECONDARY_ACCESS_CODE_ID = 'secondary-access-code'
-export const FULL_USER_ACCESS_CODE = '160501'
-export const FULL_USER_ACCESS_CODE_ID = 'full-user-access-code'
+export const FULL_USER_ACCESS_CODE = DEFAULT_ACCESS_CODE
+export const FULL_USER_ACCESS_CODE_ID = DEFAULT_ACCESS_CODE_ID
+const LEGACY_FULL_USER_ACCESS_CODE = '160501'
+const LEGACY_FULL_USER_ACCESS_CODE_ID = 'full-user-access-code'
 const DEFAULT_ADMIN_PASSWORD_HASH = '75f2faa1e8e186918c51e895c3109218ff73f3b48c1cb872a2de5d6782a689d2'
 const STANDARD_USER_PERMISSIONS: HubPermission[] = ['download', 'joiner', 'short_export']
 const FULL_USER_PERMISSIONS: HubPermission[] = [...STANDARD_USER_PERMISSIONS, 'tts']
 
 const BUILT_IN_ACCESS_CODES = [
-  { id: DEFAULT_ACCESS_CODE_ID, code: DEFAULT_ACCESS_CODE, label: 'Người dùng mặc định', permissions: STANDARD_USER_PERMISSIONS },
+  { id: DEFAULT_ACCESS_CODE_ID, code: DEFAULT_ACCESS_CODE, label: 'Người dùng đầy đủ tính năng', permissions: FULL_USER_PERMISSIONS },
   { id: SECONDARY_ACCESS_CODE_ID, code: SECONDARY_ACCESS_CODE, label: 'Người dùng tiêu chuẩn', permissions: STANDARD_USER_PERMISSIONS },
-  { id: FULL_USER_ACCESS_CODE_ID, code: FULL_USER_ACCESS_CODE, label: 'Người dùng đầy đủ tính năng', permissions: FULL_USER_PERMISSIONS }
+  { id: LEGACY_FULL_USER_ACCESS_CODE_ID, code: LEGACY_FULL_USER_ACCESS_CODE, label: 'Mã đầy đủ tính năng cũ', permissions: FULL_USER_PERMISSIONS }
 ] as const
+
+const FULL_ACCESS_CODE_IDS = new Set([FULL_USER_ACCESS_CODE_ID, LEGACY_FULL_USER_ACCESS_CODE_ID])
+const isFullAccessCode = (code?: string) => code === FULL_USER_ACCESS_CODE || code === LEGACY_FULL_USER_ACCESS_CODE
 
 interface LocalAdmin {
   username: string
@@ -49,13 +54,13 @@ const emptyState = (): LocalState => ({
 
 const sanitizePermissions = (permissions: HubPermission[], accessCode?: string) => {
   const allowed = new Set<HubPermission>(['download', 'joiner', 'short_export', 'tts'])
-  const cleaned = permissions.filter(permission => allowed.has(permission) && (permission !== 'tts' || accessCode === FULL_USER_ACCESS_CODE))
-  return accessCode === FULL_USER_ACCESS_CODE ? [...FULL_USER_PERMISSIONS] : Array.from(new Set(cleaned))
+  const cleaned = permissions.filter(permission => allowed.has(permission) && (permission !== 'tts' || isFullAccessCode(accessCode)))
+  return isFullAccessCode(accessCode) ? [...FULL_USER_PERMISSIONS] : Array.from(new Set(cleaned))
 }
 
 const normalizeUserPermissions = (permissions: HubPermission[], accessCodeId?: string) => {
-  if (accessCodeId === FULL_USER_ACCESS_CODE_ID) return [...FULL_USER_PERMISSIONS]
-  if (accessCodeId === DEFAULT_ACCESS_CODE_ID || accessCodeId === SECONDARY_ACCESS_CODE_ID) return [...STANDARD_USER_PERMISSIONS]
+  if (FULL_ACCESS_CODE_IDS.has(accessCodeId || '')) return [...FULL_USER_PERMISSIONS]
+  if (accessCodeId === SECONDARY_ACCESS_CODE_ID) return [...STANDARD_USER_PERMISSIONS]
   return sanitizePermissions(permissions, '')
 }
 
@@ -243,6 +248,8 @@ const ADMIN_ONLY_PERMISSIONS = new Set<HubPermission>(['view_activity', 'manage_
 export const hasPermission = (session: HubSession | null, permission: HubPermission) => {
   if (!session) return false
   if (session.role === 'admin') return true
-  if (session.accessCodeId === FULL_USER_ACCESS_CODE_ID && !ADMIN_ONLY_PERMISSIONS.has(permission)) return true
+  if (FULL_ACCESS_CODE_IDS.has(session.accessCodeId || '') && !ADMIN_ONLY_PERMISSIONS.has(permission)) return true
   return Boolean(session.permissions.includes(permission))
 }
+
+export const hasFullFeatureAccess = (session: HubSession | null) => Boolean(session && (session.role === 'admin' || FULL_ACCESS_CODE_IDS.has(session.accessCodeId || '')))

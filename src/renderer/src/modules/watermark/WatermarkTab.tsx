@@ -7,12 +7,13 @@ import type { WatermarkPositionPreset, WatermarkRatio } from './watermark.types'
 interface WatermarkTabProps {
   watermark: any
   isDark: boolean
+  t: (key: string, replaceData?: any) => string
 }
 
 const fieldClass = (isDark: boolean) => `mt-2 h-11 w-full rounded-2xl border px-3 text-sm outline-none transition focus:border-red-400 focus:ring-4 focus:ring-red-500/10 ${isDark ? 'border-white/10 bg-white/[0.08] text-white' : 'border-zinc-200 bg-white/92 text-zinc-800'}`
 const panelClass = (isDark: boolean) => `rounded-[28px] border p-4 shadow-sm sm:p-5 ${isDark ? 'border-white/10 bg-white/[0.055]' : 'border-zinc-200/85 bg-white/88'}`
 
-export const WatermarkTab: React.FC<WatermarkTabProps> = ({ watermark, isDark }) => {
+export const WatermarkTab: React.FC<WatermarkTabProps> = ({ watermark, isDark, t }) => {
   const currentRatio = WATERMARK_RATIOS.find(item => item.value === watermark.ratio) || WATERMARK_RATIOS[0]
   const logoStyle = {
     left: `${watermark.position.x * 100}%`,
@@ -49,9 +50,11 @@ export const WatermarkTab: React.FC<WatermarkTabProps> = ({ watermark, isDark })
 
           <div className="space-y-4">
             <section className={panelClass(isDark)}>
-              <div className="border-b border-current/10 pb-4"><h2 className="text-base font-semibold">Tệp đầu vào</h2><p className="mt-1 text-xs opacity-55">Chọn video và ảnh PNG/JPG làm watermark.</p></div>
+              <div className="border-b border-current/10 pb-4"><h2 className="text-base font-semibold">Tệp đầu vào</h2><p className="mt-1 text-xs opacity-55">{t('watermarkInputBatchDesc')}</p></div>
               <div className="mt-4 space-y-3">
-                <div className="flex gap-2"><input readOnly value={formatPath(watermark.videoPath) || 'Chưa chọn video'} className={`min-w-0 flex-1 ${fieldClass(isDark)}`} /><button type="button" onClick={() => void watermark.chooseVideo()} className="mt-2 h-11 shrink-0 rounded-2xl bg-red-500 px-4 text-xs font-semibold text-white transition hover:bg-red-600">Chọn video</button></div>
+                <div className="flex flex-wrap gap-2"><button type="button" onClick={() => void watermark.chooseVideo()} className="h-11 rounded-2xl bg-red-500 px-4 text-xs font-semibold text-white transition hover:bg-red-600">{t('watermarkChooseOne')}</button><button type="button" onClick={() => void watermark.chooseVideos()} className="h-11 rounded-2xl border border-red-500/25 px-4 text-xs font-semibold text-red-500 transition hover:bg-red-500/5">{t('watermarkChooseMany')}</button><button type="button" onClick={() => void watermark.chooseVideoFolder()} className="h-11 rounded-2xl border border-current/10 px-4 text-xs font-semibold transition hover:bg-current/5">{t('watermarkChooseFolder')}</button></div>
+                <input readOnly value={watermark.videoPaths.length === 1 ? formatPath(watermark.videoPaths[0]) : watermark.videoPaths.length > 1 ? t('watermarkSelectedCount', { count: watermark.videoPaths.length }) : t('watermarkNoVideo')} className={`w-full ${fieldClass(isDark)}`} />
+                {watermark.videoPaths.length > 0 && <div className={`max-h-36 space-y-1 overflow-y-auto rounded-2xl border p-2 ${isDark ? 'border-white/10 bg-white/[0.03]' : 'border-zinc-200 bg-zinc-50/80'}`}>{watermark.videoPaths.map((path: string) => <div key={path} className="flex items-center gap-2 rounded-xl px-2 py-1.5 text-xs"><span className="min-w-0 flex-1 truncate" title={path}>{formatPath(path)}</span><button type="button" onClick={() => watermark.removeVideo(path)} className="shrink-0 rounded-lg px-2 py-1 text-red-500 hover:bg-red-500/10" aria-label={t('watermarkRemoveVideo', { name: formatPath(path) })}>×</button></div>)}</div>}
                 <div className="flex gap-2"><input readOnly value={formatPath(watermark.logoPath) || 'Chưa chọn watermark'} className={`min-w-0 flex-1 ${fieldClass(isDark)}`} /><button type="button" onClick={() => void watermark.chooseLogo()} className="mt-2 h-11 shrink-0 rounded-2xl border border-current/10 px-4 text-xs font-semibold transition hover:bg-black/5 dark:hover:bg-white/10">Chọn ảnh</button></div>
               </div>
             </section>
@@ -74,7 +77,7 @@ export const WatermarkTab: React.FC<WatermarkTabProps> = ({ watermark, isDark })
         </div>
       </div>
 
-      <footer className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-current/10 pt-4"><p className="min-w-0 text-xs opacity-55">Tệp gốc không bị ghi đè. Watermark nằm trên video theo khung hình đang chọn.</p>{watermark.isProcessing ? <div className="flex min-w-[240px] flex-1 items-center gap-3 sm:max-w-[420px]"><div className="min-w-0 flex-1"><p className="truncate text-xs opacity-65">{watermark.progressMessage}</p><div className="mt-2 h-2 overflow-hidden rounded-full bg-black/10 dark:bg-white/10"><div className="h-full rounded-full bg-red-500 transition-all" style={{ width: `${watermark.progressPercent}%` }} /></div></div><span className="text-xs font-semibold text-red-500">{watermark.progressPercent}%</span></div> : <button type="button" disabled={!watermark.videoPath || !watermark.logoPath} onClick={() => void watermark.exportVideo()} className="rounded-2xl bg-red-500 px-7 py-3 text-xs font-semibold text-white shadow-lg shadow-red-500/20 transition hover:-translate-y-0.5 hover:bg-red-600 disabled:cursor-not-allowed disabled:opacity-40">XUẤT VIDEO WATERMARK</button>}</footer>
+      <footer className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-current/10 pt-4"><p className="min-w-0 text-xs opacity-55">{t('watermarkBatchFooter', { count: watermark.videoPaths.length || 0 })}</p>{watermark.isProcessing ? <div className="flex min-w-[240px] flex-1 items-center gap-3 sm:max-w-[420px]"><div className="min-w-0 flex-1"><p className="truncate text-xs opacity-65">{watermark.progressMessage}</p><div className="mt-2 h-2 overflow-hidden rounded-full bg-black/10 dark:bg-white/10"><div className="h-full rounded-full bg-red-500 transition-all" style={{ width: `${watermark.progressPercent}%` }} /></div></div><span className="text-xs font-semibold text-red-500">{watermark.progressPercent}%</span></div> : <button type="button" disabled={!watermark.videoPaths.length || !watermark.logoPath} onClick={() => void watermark.exportVideo()} className="rounded-2xl bg-red-500 px-7 py-3 text-xs font-semibold text-white shadow-lg shadow-red-500/20 transition hover:-translate-y-0.5 hover:bg-red-600 disabled:cursor-not-allowed disabled:opacity-40">{watermark.videoPaths.length > 1 ? t('watermarkExportBatch', { count: watermark.videoPaths.length }) : t('watermarkExportSingle')}</button>}</footer>
     </div>
   )
 }

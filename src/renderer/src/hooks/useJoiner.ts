@@ -196,18 +196,17 @@ export function useJoiner(t: (key: string) => string, setCustomModal: (modal: an
     }
   }
 
-  const chooseHighlightVideos = async () => {
-    const files: any[] = await tauriApi.invoke('open_multi_files_dialog')
-    const paths = (files || []).map(file => typeof file === 'string' ? file : file?.path).filter(Boolean)
-    if (paths.length === 0) return
+  const analyzeHighlightVideos = async (paths: string[]) => {
+    const uniquePaths = Array.from(new Set(paths.filter(Boolean)))
+    if (uniquePaths.length === 0) return
     setHighlightAnalyzing(true)
     setHighlightAnalysisMessage('Đang đọc nội dung video và tìm đoạn nổi bật...')
     const additions: HighlightSegment[] = []
     let lastMode = ''
     try {
-      for (let index = 0; index < paths.length; index += 1) {
-        const videoPath = paths[index]
-        setHighlightAnalysisMessage(`Đang phân tích video ${index + 1}/${paths.length}...`)
+      for (let index = 0; index < uniquePaths.length; index += 1) {
+        const videoPath = uniquePaths[index]
+        setHighlightAnalysisMessage(`Đang phân tích video ${index + 1}/${uniquePaths.length}...`)
         const result: any = await tauriApi.invoke('analyze-highlight-video', {
           videoPath,
           apiKey: groqKey,
@@ -242,6 +241,23 @@ export function useJoiner(t: (key: string) => string, setCustomModal: (modal: an
     } finally {
       setHighlightAnalyzing(false)
     }
+  }
+
+  const chooseHighlightVideos = async () => {
+    const files: any[] = await tauriApi.invoke('select_video_files')
+    const paths = (files || []).map(file => typeof file === 'string' ? file : file?.path).filter(Boolean)
+    await analyzeHighlightVideos(paths)
+  }
+
+  const chooseHighlightFolder = async () => {
+    const folderPath = await tauriApi.invoke<string | null>('open_folder_dialog')
+    if (!folderPath) return
+    const paths = await tauriApi.invoke<string[]>('scan_video_folder', { folderPath })
+    if (!paths?.length) {
+      setCustomModal({ show: true, title: t('videoFolderTitle'), message: t('videoFolderEmpty') })
+      return
+    }
+    await analyzeHighlightVideos(paths)
   }
 
   const addHighlightSegment = () => {
@@ -328,7 +344,7 @@ export function useJoiner(t: (key: string) => string, setCustomModal: (modal: an
     requirePillar, setRequirePillar, useGpu, setUseGpu, outputFolder, setOutputFolder,
     logoPath, setLogoPath, logoPosition, setLogoPosition, logoSize, setLogoSize, logoMode, setLogoMode,
     joinRatio, setJoinRatio, longCodec, setLongCodec, longResolution, setLongResolution, shortVersionEnabled, setShortVersionEnabled, shortDuration, setShortDuration, shortRatio, setShortRatio, shortCodec, setShortCodec, shortResolution, setShortResolution,
-    highlightSegments, chooseHighlightVideos, addHighlightSegment, updateHighlightSegment, removeHighlightSegment, highlightOutputMode, setHighlightOutputMode, highlightRatio, setHighlightRatio, highlightLongCodec, setHighlightLongCodec, highlightLongResolution, setHighlightLongResolution, highlightShortDuration, setHighlightShortDuration, highlightShortRatio, setHighlightShortRatio, highlightShortCodec, setHighlightShortCodec, highlightShortResolution, setHighlightShortResolution, highlightProcessingMode, setHighlightProcessingMode, highlightMinTime, setHighlightMinTime, highlightMaxTime, setHighlightMaxTime, highlightRequirePillar, setHighlightRequirePillar, highlightProcessing, highlightAnalyzing, highlightAnalysisMessage, highlightAnalysisMode, handleHighlightExport, joinScenarioScripts, highlightScenarioScripts,
+    highlightSegments, chooseHighlightVideos, chooseHighlightFolder, addHighlightSegment, updateHighlightSegment, removeHighlightSegment, highlightOutputMode, setHighlightOutputMode, highlightRatio, setHighlightRatio, highlightLongCodec, setHighlightLongCodec, highlightLongResolution, setHighlightLongResolution, highlightShortDuration, setHighlightShortDuration, highlightShortRatio, setHighlightShortRatio, highlightShortCodec, setHighlightShortCodec, highlightShortResolution, setHighlightShortResolution, highlightProcessingMode, setHighlightProcessingMode, highlightMinTime, setHighlightMinTime, highlightMaxTime, setHighlightMaxTime, highlightRequirePillar, setHighlightRequirePillar, highlightProcessing, highlightAnalyzing, highlightAnalysisMessage, highlightAnalysisMode, handleHighlightExport, joinScenarioScripts, highlightScenarioScripts,
     isProcessing, isPaused, progressMsg, progressPercent,
     singleMode, setSingleMode, hardwareMode, setHardwareMode,
     gpuName, cpuName, hardwareRecommendation,

@@ -63,6 +63,16 @@ fn timestamp() -> u128 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|value| value.as_millis()).unwrap_or_default()
 }
 
+fn next_output_path(target_dir: &Path, stem: &str, ratio_name: &str) -> PathBuf {
+    let base = target_dir.join(format!("WATERMARK_{}_{}.mp4", stem, ratio_name));
+    if !base.exists() { return base; }
+    for index in 2..10_000 {
+        let candidate = target_dir.join(format!("WATERMARK_{}_{}_{}.mp4", stem, ratio_name, index));
+        if !candidate.exists() { return candidate; }
+    }
+    target_dir.join(format!("WATERMARK_{}_{}_{}.mp4", stem, ratio_name, timestamp()))
+}
+
 #[tauri::command]
 pub async fn watermark_video(
     app: AppHandle,
@@ -103,7 +113,7 @@ pub async fn watermark_video(
     fs::create_dir_all(&target_dir).map_err(|error| format!("Không tạo được thư mục lưu: {error}"))?;
     let stem = input.file_stem().unwrap_or_default().to_string_lossy();
     let ratio_name = ratio.replace(':', "x");
-    let output_path = target_dir.join(format!("WATERMARK_{}_{}.mp4", stem, ratio_name));
+    let output_path = next_output_path(&target_dir, &stem, &ratio_name);
     let filter = build_filter(&ratio, resolution, &fit_mode, logo_size, clamp(position_x), clamp(position_y));
     let mut candidates = encoder_candidates(use_gpu, codec, video_encoder);
     if candidates.is_empty() { candidates.push("libx264".to_string()); }

@@ -15,7 +15,7 @@ const defaultAdminUsername = process.env.HUB_ADMIN_USERNAME || 'trancaodai'
 const defaultAdminPassword = process.env.HUB_ADMIN_PASSWORD || 'Dai1651'
 const defaultAccessCode = '1651'
 const secondaryAccessCode = '1231'
-const fullUserAccessCode = '160501'
+const legacyFullUserAccessCode = '160501'
 const sessions = new Map()
 
 const readData = () => {
@@ -36,18 +36,19 @@ const createSession = (payload) => { const value = token(); sessions.set(value, 
 const auth = (req, requiredRole) => { const value = String(req.headers.authorization || '').replace(/^Bearer\s+/i, ''); const session = sessions.get(value); if (!session || session.expiresAt < Date.now() || (requiredRole && session.role !== requiredRole)) return null; return { ...session, token: value } }
 const standardUserPermissions = () => Array.from(userPermissions).filter(value => value !== 'tts')
 const fullUserPermissions = () => Array.from(userPermissions)
+const isFullAccessCode = code => code === defaultAccessCode || code === legacyFullUserAccessCode
 const cleanPermissions = (input, code = '') => {
-  const values = Array.isArray(input) ? input.filter(value => userPermissions.has(value) && (value !== 'tts' || code === fullUserAccessCode)) : []
-  return code === fullUserAccessCode ? fullUserPermissions() : Array.from(new Set(values))
+  const values = Array.isArray(input) ? input.filter(value => userPermissions.has(value) && (value !== 'tts' || isFullAccessCode(code))) : []
+  return isFullAccessCode(code) ? fullUserPermissions() : Array.from(new Set(values))
 }
 const createAccessCode = (body) => {
   const code = String(body.code || `CH-${crypto.randomBytes(4).toString('hex').toUpperCase()}`).trim().toUpperCase().slice(0, 40)
   return { id: id(), code, label: String(body.label || 'Người dùng bên ngoài').trim().slice(0, 80), permissions: cleanPermissions(body.permissions, code), createdAt: new Date().toISOString(), expiresAt: body.expiresAt || undefined, useCount: 0 }
 }
 const builtInAccessCodes = [
-  { id: defaultAccessCodeId, code: defaultAccessCode, label: 'Người dùng mặc định', permissions: standardUserPermissions() },
+  { id: defaultAccessCodeId, code: defaultAccessCode, label: 'Người dùng đầy đủ tính năng', permissions: fullUserPermissions() },
   { id: secondaryAccessCodeId, code: secondaryAccessCode, label: 'Người dùng tiêu chuẩn', permissions: standardUserPermissions() },
-  { id: fullUserAccessCodeId, code: fullUserAccessCode, label: 'Người dùng đầy đủ tính năng', permissions: fullUserPermissions() }
+  { id: fullUserAccessCodeId, code: legacyFullUserAccessCode, label: 'Mã đầy đủ tính năng cũ', permissions: fullUserPermissions() }
 ]
 const isBuiltInAccessCode = record => builtInAccessCodes.some(item => item.id === record?.id || item.code === record?.code)
 

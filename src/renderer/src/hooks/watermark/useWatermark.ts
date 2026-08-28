@@ -17,8 +17,8 @@ const previewSource = (path: string) => {
   return isTauri() ? convertFileSrc(path) : path
 }
 
-export function useWatermark(setCustomModal: (modal: any) => void, session: HubSession | null = null) {
-  const [videoPath, setVideoPath] = useState('')
+export function useWatermark(setCustomModal: (modal: any) => void, session: HubSession | null = null, t: (key: string) => string = key => key) {
+  const [videoPaths, setVideoPaths] = useState<string[]>([])
   const [logoPath, setLogoPath] = useState('')
   const [outputFolder, setOutputFolder] = useState('')
   const [ratio, setRatio] = useState<WatermarkRatio>('original')
@@ -36,6 +36,8 @@ export function useWatermark(setCustomModal: (modal: any) => void, session: HubS
   const [progressPercent, setProgressPercent] = useState(0)
   const [progressMessage, setProgressMessage] = useState('')
   const dragActive = useRef(false)
+  const batchRef = useRef({ index: 0, total: 1 })
+  const videoPath = videoPaths[0] || ''
 
   useEffect(() => {
     let active = true
@@ -57,8 +59,10 @@ export function useWatermark(setCustomModal: (modal: any) => void, session: HubS
   useEffect(() => {
     let stop: (() => void) | undefined
     void tauriApi.on('watermark-progress', (data: any) => {
-      setProgressPercent(Number(data?.percent || 0))
-      setProgressMessage(data?.message || 'Đang xử lý watermark...')
+      const currentPercent = Math.max(0, Math.min(100, Number(data?.percent || 0)))
+      const batch = batchRef.current
+      setProgressPercent(Math.round(((batch.index * 100) + currentPercent) / batch.total))
+      setProgressMessage(batch.total > 1 ? `Video ${batch.index + 1}/${batch.total}: ${data?.message || 'Đang xử lý watermark...'}` : (data?.message || 'Đang xử lý watermark...'))
     }).then(unlisten => { stop = unlisten })
     return () => stop?.()
   }, [])
@@ -68,7 +72,28 @@ export function useWatermark(setCustomModal: (modal: any) => void, session: HubS
 
   const chooseVideo = async () => {
     const path = await tauriApi.invoke<string | null>('select_video_file')
-    if (path) setVideoPath(path)
+    if (path) setVideoPaths([path])
+  }
+
+  const chooseVideos = async () => {
+    const files: any[] = await tauriApi.invoke('select_video_files')
+    const paths = Array.from(new Set((files || []).map(file => typeof file === 'string' ? file : file?.path).filter(Boolean)))
+    if (paths.length) setVideoPaths(paths)
+  }
+
+  const chooseVideoFolder = async () => {
+    const folderPath = await tauriApi.invoke<string | null>('open_folder_dialog')
+    if (!folderPath) return
+    const paths = await tauriApi.invoke<string[]>('scan_video_folder', { folderPath })
+    if (!paths?.length) {
+      setCustomModal({ show: true, title: t('videoFolderTitle'), message: t('videoFolderEmpty') })
+      return
+    }
+    setVideoPaths(Array.from(new Set(paths.filter(Boolean))))
+  }
+
+  const removeVideo = (path: string) => {
+    setVideoPaths(current => current.filter(item => item !== path))
   }
 
   const chooseLogo = async () => {
@@ -113,36 +138,46 @@ export function useWatermark(setCustomModal: (modal: any) => void, session: HubS
   }
 
   const exportVideo = async () => {
-    if (!videoPath || !logoPath) {
+    const paths = videoPaths.filter(Boolean)
+    if (paths.length === 0 || !logoPath) {
       setCustomModal({ show: true, title: 'THIẾU TỆP ĐẦU VÀO', message: 'Hãy chọn video và ảnh watermark trước khi xuất.' })
       return
     }
     setIsProcessing(true)
     setProgressPercent(0)
-    setProgressMessage('Đang chuẩn bị kết xuất watermark...')
-    void accountService.track(session, { feature: 'watermark', action: 'export_start', resource: videoPath, metadata: { ratio, fitMode, useGpu, position } })
+    batchRef.current = { index: 0, total: paths.length }
+    setProgressMessage(paths.length > 1 ? `Đang chuẩn bị ${paths.length} video watermark...` : 'Đang chuẩn bị kết xuất watermark...')
+    void accountService.track(session, { feature: 'watermark', action: 'export_start', resource: `${paths.length} video`, metadata: { ratio, fitMode, useGpu, position, videoCount: paths.length } })
     try {
-      const response = await tauriApi.invoke<WatermarkExportResult>('watermark-video', {
-        inputPath: videoPath,
-        logoPath,
-        outputDir: outputFolder,
-        ratio,
-        fitMode,
-        positionX: position.x,
-        positionY: position.y,
-        logoSize,
-        useGpu,
-        videoEncoder: undefined,
-        hardwareMode,
-        codec,
-        resolution,
-      })
-      if (!response?.success) throw new Error(response?.message || 'Không thể xuất watermark.')
-      void accountService.track(session, { feature: 'watermark', action: 'export_success', resource: response.path, metadata: { encoder: response.encoder, fallback: response.fallback } })
-      setCustomModal({ show: true, title: 'ĐÃ XUẤT WATERMARK', message: `${response.message || 'Đã xuất video thành công.'}${response.fallback ? '\n\nBộ mã hóa GPU không khả dụng, ứng dụng đã tự chuyển sang CPU.' : ''}` })
+      const responses: WatermarkExportResult[] = []
+      for (let index = 0; index < paths.length; index += 1) {
+        batchRef.current = { index, total: paths.length }
+        setProgressMessage(`Đang xuất video ${index + 1}/${paths.length}...`)
+        const response = await tauriApi.invoke<WatermarkExportResult>('watermark-video', {
+          inputPath: paths[index],
+          logoPath,
+          outputDir: outputFolder,
+          ratio,
+          fitMode,
+          positionX: position.x,
+          positionY: position.y,
+          logoSize,
+          useGpu,
+          videoEncoder: undefined,
+          hardwareMode,
+          codec,
+          resolution,
+        })
+        if (!response?.success) throw new Error(response?.message || 'Không thể xuất watermark.')
+        responses.push(response)
+      }
+      const usedFallback = responses.some(response => response.fallback)
+      void accountService.track(session, { feature: 'watermark', action: 'export_success', resource: `${responses.length} video`, metadata: { videoCount: responses.length, fallback: usedFallback } })
+      const outputNames = responses.map(response => response.path || response.message || '').filter(Boolean).join('\n')
+      setCustomModal({ show: true, title: 'ĐÃ XUẤT WATERMARK', message: `Đã xuất ${responses.length}/${paths.length} video watermark.${outputNames ? `\n\n${outputNames}` : ''}${usedFallback ? '\n\nBộ mã hóa GPU không khả dụng, ứng dụng đã tự chuyển sang CPU.' : ''}` })
     } catch (error: any) {
-      const message = error?.message || String(error)
-      void accountService.track(session, { feature: 'watermark', action: 'export_error', resource: videoPath, metadata: { error: message } })
+      const message = `Video ${batchRef.current.index + 1}/${paths.length}: ${error?.message || String(error)}`
+      void accountService.track(session, { feature: 'watermark', action: 'export_error', resource: `${paths.length} video`, metadata: { error: message, videoCount: paths.length } })
       setCustomModal({ show: true, title: 'LỖI XUẤT WATERMARK', message })
     } finally {
       setIsProcessing(false)
@@ -150,11 +185,11 @@ export function useWatermark(setCustomModal: (modal: any) => void, session: HubS
   }
 
   return {
-    videoPath, setVideoPath, logoPath, setLogoPath, outputFolder, setOutputFolder,
+    videoPath, videoPaths, setVideoPaths, setVideoPath: (path: string) => setVideoPaths(path ? [path] : []), removeVideo, logoPath, setLogoPath, outputFolder, setOutputFolder,
     ratio, setRatio, fitMode, setFitMode, positionPreset, position, logoSize, setLogoSize,
     useGpu, setUseGpu, hardwareMode, setHardwareMode, codec, setCodec, resolution, setResolution,
     gpuName, cpuName, isProcessing, progressPercent,
-    progressMessage, videoPreviewUrl, logoPreviewUrl, chooseVideo, chooseLogo,
+    progressMessage, videoPreviewUrl, logoPreviewUrl, chooseVideo, chooseVideos, chooseVideoFolder, chooseLogo,
     chooseOutputFolder, applyPreset, beginDrag, moveDrag, endDrag, exportVideo,
   }
 }

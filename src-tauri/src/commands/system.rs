@@ -50,6 +50,37 @@ pub async fn scan_folder(folder_path: String) -> Result<Value, String> {
     Ok(json!(files_list))
 }
 
+fn is_video_file(path: &Path) -> bool {
+    path.is_file() && path.extension()
+        .and_then(|extension| extension.to_str())
+        .map(|extension| matches!(extension.to_ascii_lowercase().as_str(), "mp4" | "mov" | "avi" | "mkv" | "webm" | "m4v" | "wmv" | "flv"))
+        .unwrap_or(false)
+}
+
+fn collect_video_files(folder: &Path, files: &mut Vec<String>) {
+    let Ok(entries) = fs::read_dir(folder) else { return; };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(metadata) = fs::symlink_metadata(&path) else { continue; };
+        if metadata.file_type().is_symlink() { continue; }
+        if metadata.is_dir() {
+            collect_video_files(&path, files);
+        } else if is_video_file(&path) {
+            files.push(path.to_string_lossy().to_string());
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn scan_video_folder(folder_path: String) -> Result<Value, String> {
+    let folder = Path::new(&folder_path);
+    if !folder.is_dir() { return Ok(json!([])); }
+    let mut files = Vec::new();
+    collect_video_files(folder, &mut files);
+    files.sort_by_key(|path| path.to_lowercase());
+    Ok(json!(files))
+}
+
 // =======================================================================
 // 🚀 KÍCH HOẠT: HÀM CHỌN THƯ MỤC CHUẨN (FIX LỖI LIỆT NÚT CỦA BẠN)
 // =======================================================================
@@ -256,6 +287,25 @@ pub fn get_gpu_name() -> String {
     }
     
     String::new()
+}
+
+#[tauri::command]
+pub async fn select_video_files(app: tauri::AppHandle) -> Result<Value, String> {
+    let files = app.dialog().file()
+        .set_title("Chọn một hoặc nhiều video")
+        .add_filter("Videos", &["mp4", "mov", "avi", "mkv", "webm", "m4v", "wmv", "flv"])
+        .blocking_pick_files();
+
+    match files {
+        Some(file_paths) => Ok(json!(file_paths.into_iter().filter_map(|file_path| {
+            let path_buf = match file_path {
+                tauri_plugin_dialog::FilePath::Path(path) => path,
+                tauri_plugin_dialog::FilePath::Url(url) => std::path::PathBuf::from(url.path()),
+            };
+            is_video_file(&path_buf).then(|| path_buf.to_string_lossy().to_string())
+        }).collect::<Vec<_>>())),
+        None => Ok(json!([]))
+    }
 }
 
 // =======================================================================

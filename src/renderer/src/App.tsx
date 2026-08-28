@@ -33,7 +33,7 @@ import { useChatbot } from './hooks/useChatbot'
 import { usePublisher } from './hooks/usePublisher'
 import { useWatermark } from './hooks/watermark/useWatermark'
 import { tauriApi } from './utils/tauriAdapter'
-import { accountService, hasPermission } from './utils/accountService'
+import { accountService, hasFullFeatureAccess, hasPermission } from './utils/accountService'
 import type { HubPermission, HubSession } from './types/auth'
 
 const virtualLogoDataUri = 'data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="%23ef4444"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 14.5v-9l6 4.5-6 4.5z"/></svg>'
@@ -83,7 +83,7 @@ export default function App() {
   const clean = useCleaner(t, setCustomModal, activeTab)
   const chat = useChatbot(t, setCustomModal, groqKey)
   const pub = usePublisher(setCustomModal)
-  const watermark = useWatermark(setCustomModal, session)
+  const watermark = useWatermark(setCustomModal, session, t)
 
   useEffect(() => {
     tauriApi.invoke('get-platform').then((result: any) => result && setPlatform(result)).catch(() => {})
@@ -168,7 +168,7 @@ export default function App() {
 
   const handleTabChange = (tabId: string) => {
     const tab = [...SIDEBAR_TABS, { id: 'admin', nameKey: 'adminConsole', descKey: 'adminConsoleDesc', icon: '🛡️', isWip: false }].find(item => item.id === tabId)
-    if (tab?.isWip) return
+    if (tab?.isWip && !hasFullFeatureAccess(session)) return
     const requiredPermission: Partial<Record<string, HubPermission>> = { downloader: 'download', joiner: 'joiner', highlight: 'joiner', tts: 'tts' }
     if (tabId === 'admin' && session?.role !== 'admin') return
     if (requiredPermission[tabId] && !hasPermission(session, requiredPermission[tabId]!)) {
@@ -217,8 +217,8 @@ export default function App() {
 
   const renderTab = () => {
     if (activeTab === 'joiner') return <JoinerTab joiner={joiner} isDark={isDark} canUseShortVersion={hasPermission(session, 'short_export')} />
-    if (activeTab === 'highlight') return <HighlightTab joiner={joiner} isDark={isDark} />
-    if (activeTab === 'watermark') return <WatermarkTab watermark={watermark} isDark={isDark} />
+    if (activeTab === 'highlight') return <HighlightTab joiner={joiner} isDark={isDark} t={t} />
+    if (activeTab === 'watermark') return <WatermarkTab watermark={watermark} isDark={isDark} t={t} />
     if (activeTab === 'downloader') return <DownloaderTab dl={dl} t={t} colors={colors} />
     if (activeTab === 'converter') return <ConverterTab conv={conv} t={t} colors={colors} isDark={isDark} />
     if (activeTab === 'tts') return <TtsTab tts={tts} t={t} colors={colors} />
@@ -228,7 +228,7 @@ export default function App() {
     if (activeTab === 'cleaner') return <CleanerTab clean={clean} t={t} colors={colors} isDark={isDark} />
     if (activeTab === 'chatbot') return <ChatbotTab chat={chat} t={t} colors={colors} isDark={isDark} />
     if (activeTab === 'publisher') return <PublisherTab publisher={pub} t={t} colors={colors} isDark={isDark} />
-    if (activeTab === 'admin' && session?.role === 'admin') return <AdminTab session={session} isDark={isDark} />
+    if (activeTab === 'admin' && session?.role === 'admin') return <AdminTab session={session} isDark={isDark} t={t} />
     if (activeTab === 'guide') return <GuideTab t={t} colors={colors} isDark={isDark} />
     if (activeTab === 'settings') return <SettingsTab cfg={{ language, setLanguage, themeSetting, setThemeSetting, fontSize, setFontSize, groqKey, setGroqKey, geminiKey, setGeminiKey, youtubeClientId, setYoutubeClientId, youtubeClientSecret, setYoutubeClientSecret }} t={t} colors={colors} isDark={isDark} onCheckUpdate={() => handleCheckUpdate(true)} />
     return null
@@ -269,7 +269,7 @@ export default function App() {
             {navigationTabs.map(tab => {
               const isActive = activeTab === tab.id
               const isPermissionLocked = !canAccessTab(tab.id)
-              const isLocked = Boolean(tab.isWip) || isPermissionLocked
+              const isLocked = (Boolean(tab.isWip) && !hasFullFeatureAccess(session)) || isPermissionLocked
               return <button key={tab.id} disabled={isLocked} onClick={() => handleTabChange(tab.id)} data-glass-hover data-glass-active={isActive} className={`glass-nav-item bankdash-nav-button glass-hover flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-sm font-bold ${isLocked ? 'cursor-not-allowed opacity-45' : isActive ? 'text-white' : isDark ? 'text-zinc-300' : 'text-zinc-600'}`}><span className="w-6 shrink-0 text-center text-lg">{tab.icon}</span><span className="min-w-0 flex-1 truncate">{t(tab.nameKey)}</span>{isLocked && <span className="text-[8px] font-black uppercase text-amber-500">{isPermissionLocked ? 'KHÓA' : 'ĐANG PHÁT TRIỂN'}</span>}</button>
             })}
           </nav>
@@ -282,7 +282,7 @@ export default function App() {
             <span className="bankdash-avatar bankdash-avatar-small">{session.displayName.slice(0, 1).toUpperCase()}</span>
           </div>
 
-          {mobileNavOpen && <div className="bankdash-mobile-drawer fixed inset-0 z-[80] md:hidden"><button type="button" aria-label="Đóng menu" onClick={() => setMobileNavOpen(false)} className="absolute inset-0 bg-slate-950/30 backdrop-blur-sm" /><aside className={`bankdash-sidebar relative z-10 flex h-full w-[min(84vw,300px)] flex-col border-r p-4 ${isDark ? 'bg-[#172033]' : 'bg-white'}`}><div className="mb-6 flex items-center justify-between"><span className="text-sm font-semibold">Creator Hub</span><button type="button" aria-label="Đóng menu" onClick={() => setMobileNavOpen(false)} className="bankdash-icon-button glass-button">×</button></div><button onClick={() => handleTabChange('home')} data-glass-active={activeTab === 'home'} className="bankdash-nav-button flex items-center gap-3 rounded-xl px-3 py-3 text-left text-sm font-semibold"><span>⌂</span><span>{t('dashboard')}</span></button><nav className="custom-scrollbar mt-2 min-h-0 flex-1 space-y-1 overflow-y-auto">{navigationTabs.map(tab => { const isLocked = Boolean(tab.isWip) || !canAccessTab(tab.id); return <button key={tab.id} disabled={isLocked} onClick={() => handleTabChange(tab.id)} data-glass-active={activeTab === tab.id} className="bankdash-nav-button flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-sm font-semibold"><span className="w-6 text-center">{tab.icon}</span><span className="min-w-0 flex-1 truncate">{t(tab.nameKey)}</span>{isLocked && <span className="text-[9px] font-semibold text-amber-500">DEV</span>}</button> })}</nav></aside></div>}
+          {mobileNavOpen && <div className="bankdash-mobile-drawer fixed inset-0 z-[80] md:hidden"><button type="button" aria-label="Đóng menu" onClick={() => setMobileNavOpen(false)} className="absolute inset-0 bg-slate-950/30 backdrop-blur-sm" /><aside className={`bankdash-sidebar relative z-10 flex h-full w-[min(84vw,300px)] flex-col border-r p-4 ${isDark ? 'bg-[#172033]' : 'bg-white'}`}><div className="mb-6 flex items-center justify-between"><span className="text-sm font-semibold">Creator Hub</span><button type="button" aria-label="Đóng menu" onClick={() => setMobileNavOpen(false)} className="bankdash-icon-button glass-button">×</button></div><button onClick={() => handleTabChange('home')} data-glass-active={activeTab === 'home'} className="bankdash-nav-button flex items-center gap-3 rounded-xl px-3 py-3 text-left text-sm font-semibold"><span>⌂</span><span>{t('dashboard')}</span></button><nav className="custom-scrollbar mt-2 min-h-0 flex-1 space-y-1 overflow-y-auto">{navigationTabs.map(tab => { const isLocked = (Boolean(tab.isWip) && !hasFullFeatureAccess(session)) || !canAccessTab(tab.id); return <button key={tab.id} disabled={isLocked} onClick={() => handleTabChange(tab.id)} data-glass-active={activeTab === tab.id} className="bankdash-nav-button flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-sm font-semibold"><span className="w-6 text-center">{tab.icon}</span><span className="min-w-0 flex-1 truncate">{t(tab.nameKey)}</span>{isLocked && <span className="text-[9px] font-semibold text-amber-500">DEV</span>}</button> })}</nav></aside></div>}
 
           {activeTab === 'home' ? (
             <div className="bankdash-scroll custom-scrollbar min-h-0 flex-1 overflow-y-auto pr-0.5">
@@ -294,7 +294,7 @@ export default function App() {
               <div className="bankdash-tool-grid grid grid-cols-[repeat(auto-fit,minmax(230px,1fr))] gap-3 sm:gap-4">
                 {navigationTabs.map((tab: any, index: number) => {
                   const isPermissionLocked = !canAccessTab(tab.id)
-                  const isLocked = Boolean(tab.isWip) || isPermissionLocked
+                  const isLocked = (Boolean(tab.isWip) && !hasFullFeatureAccess(session)) || isPermissionLocked
                   return <button key={tab.id} disabled={isLocked} onClick={() => handleTabChange(tab.id)} data-glass-hover className={`bankdash-tool-card glass-card glass-hover group relative flex min-h-[155px] flex-col justify-between overflow-hidden rounded-2xl border p-5 text-left opacity-0 animate-fade-in-up duration-300 ${isLocked ? 'cursor-not-allowed opacity-45' : `cursor-pointer ${isDark ? 'text-white' : 'text-zinc-800'}`}`} style={{ animationDelay: `${index * 35}ms` }}>
                     <div className="flex items-start justify-between"><span className={`flex h-11 w-11 items-center justify-center rounded-xl text-2xl ${isDark ? 'bg-zinc-800/70' : 'bg-zinc-100'}`}>{tab.icon}</span>{isLocked && <span className="rounded-full bg-amber-500/10 px-2 py-1 text-[9px] font-black uppercase tracking-widest text-amber-500">{isPermissionLocked ? 'KHÓA' : 'ĐANG PHÁT TRIỂN'}</span>}</div>
                     <div><h2 className="text-base font-black text-red-500">{t(tab.nameKey)}</h2><p className={`mt-1 text-xs leading-relaxed ${colors.c_textSub}`}>{t(tab.descKey)}</p></div>
