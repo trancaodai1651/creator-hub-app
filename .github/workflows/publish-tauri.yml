@@ -1,74 +1,176 @@
 name: Build and publish Creator Hub
 
 on:
+  workflow_dispatch:
   push:
     tags:
       - 'v*'
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: creator-hub-release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
-  publish-tauri:
+  prepare-release:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify release version
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(node -p "require('./src-tauri/tauri.conf.json').version")"
+          npm_version="$(node -p "require('./package.json').version")"
+          lock_version="$(node -p "require('./package-lock.json').packages[''].version")"
+          tag="v$version"
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ || "$version" != "$npm_version" || "$version" != "$lock_version" ]]; then
+            echo "::error::Package, lockfile and Tauri must agree on a stable release version."
+            exit 1
+          fi
+          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "$tag" ]]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match application version $version."
+            exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+  build:
     name: Build ${{ matrix.platform }}
+    needs: prepare-release
     runs-on: ${{ matrix.platform }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - platform: windows-latest
-            args: ''
+            args: '--bundles nsis,msi'
+            bundles: src-tauri/target/release/bundle
           - platform: macos-latest
-            args: '--target universal-apple-darwin'
-
+            args: '--target universal-apple-darwin --bundles dmg'
+            bundles: src-tauri/target/universal-apple-darwin/release/bundle
     steps:
-      - name: Checkout source
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - uses: actions/setup-node@v4
         with:
           node-version: 20
           cache: npm
 
-      - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
 
-      - name: Install dependencies
-        run: npm ci
+      - name: Install locked dependencies
+        run: npm ci --ignore-scripts
 
-      - name: Prepare macOS media tools
+      - name: Check renderer types
+        run: npx --no-install tsc --noEmit -p tsconfig.web.json
+
+      - name: Prepare Windows yt-dlp
+        if: matrix.platform == 'windows-latest'
+        shell: pwsh
+        run: |
+          $staged = Join-Path $env:RUNNER_TEMP 'yt-dlp.exe'
+          Invoke-WebRequest 'https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.12/yt-dlp.exe' -OutFile $staged
+          if ((Get-FileHash -LiteralPath $staged -Algorithm SHA256).Hash.ToLowerInvariant() -ne '4ecf269cf8d492df9a1e5c8b52658a2b531bb18cb7739045229707fa3d8c76b6') {
+            throw 'yt-dlp SHA-256 mismatch'
+          }
+          Copy-Item -LiteralPath $staged -Destination 'src-tauri/binaries/yt-dlp-x86_64-pc-windows-msvc.exe' -Force
+
+      - name: Prepare and verify macOS media tools
         if: matrix.platform == 'macos-latest'
         shell: bash
         run: |
           set -euo pipefail
-          curl --fail --location --retry 3 --output /tmp/ffmpeg.zip https://evermeet.cx/ffmpeg/getrelease/zip
-          curl --fail --location --retry 3 --output /tmp/ffprobe.zip https://evermeet.cx/ffprobe/getrelease/zip
-          unzip -o /tmp/ffmpeg.zip -d src-tauri/resources
-          unzip -o /tmp/ffprobe.zip -d src-tauri/resources
-          curl --fail --location --retry 3 \
-            --output /tmp/yt-dlp_macos \
-            https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_macos
-          cp /tmp/yt-dlp_macos src-tauri/binaries/yt-dlp-aarch64-apple-darwin
-          cp /tmp/yt-dlp_macos src-tauri/binaries/yt-dlp-x86_64-apple-darwin
-          cp /tmp/yt-dlp_macos src-tauri/binaries/yt-dlp-universal-apple-darwin
-          chmod +x src-tauri/binaries/yt-dlp-aarch64-apple-darwin
-          chmod +x src-tauri/binaries/yt-dlp-x86_64-apple-darwin
-          chmod +x src-tauri/binaries/yt-dlp-universal-apple-darwin
+          staging="$(mktemp -d)"
+          export GNUPGHOME="$staging/gnupg"
+          install -d -m 700 "$GNUPGHOME"
+          download() {
+            curl --fail --location --retry 3 --proto '=https' --proto-redir '=https' --output "$2" "$1"
+          }
 
-      - name: Build and publish Tauri release
-        uses: tauri-apps/tauri-action@v1
+          vendor="https://www.evermeet.cx/ffmpeg"
+          download "$vendor/0x1A660874.asc" "$staging/vendor.asc"
+          fingerprint="$(gpg --batch --with-colons --show-keys "$staging/vendor.asc" |
+            awk -F: '$1=="pub"{primary=1} $1=="fpr" && primary{print $10; primary=0}')"
+          test "$fingerprint" = '20F6EA3E0CFD6B4C53447A73476C4B611A660874'
+          gpg --batch --import "$staging/vendor.asc"
+          for binary in ffmpeg ffprobe; do
+            archive="$binary-9.1.zip"
+            download "$vendor/$archive" "$staging/$archive"
+            download "$vendor/$archive.sig" "$staging/$archive.sig"
+            gpg --batch --verify "$staging/$archive.sig" "$staging/$archive"
+            unzip -p "$staging/$archive" "$binary" > "src-tauri/resources/$binary"
+            chmod +x "src-tauri/resources/$binary"
+          done
+
+          download 'https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.12/yt-dlp_macos' "$staging/yt-dlp_macos"
+          (cd "$staging" && printf '%s  %s\n' '1f5896e8d8f6a29c97ce1b9831923284cbe852d086a52b9d7286065e5bbed619' yt-dlp_macos | shasum -a 256 -c -)
+          for target in aarch64-apple-darwin x86_64-apple-darwin universal-apple-darwin; do
+            install -m 755 "$staging/yt-dlp_macos" "src-tauri/binaries/yt-dlp-$target"
+          done
+
+      - name: Build Tauri installers
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          tagName: v__VERSION__
-          releaseName: Creator Hub v__VERSION__
-          releaseBody: |
-            Creator Hub v__VERSION__.
+          VITE_HUB_API_URL: ${{ vars.VITE_HUB_API_URL }}
+        run: npm run build:tauri -- ${{ matrix.args }}
 
-            Windows installers and the macOS Universal installer are attached to this release.
-          releaseDraft: false
-          prerelease: false
-          args: ${{ matrix.args }}
+      - name: Save installer artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: creator-hub-${{ runner.os }}
+          if-no-files-found: error
+          path: |
+            ${{ matrix.bundles }}/nsis/*-setup.exe
+            ${{ matrix.bundles }}/msi/*.msi
+            ${{ matrix.bundles }}/dmg/*.dmg
+
+  publish-release:
+    name: Publish verified installers
+    needs: [prepare-release, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RELEASE_TAG: ${{ needs.prepare-release.outputs.tag }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: creator-hub-*
+          path: installers
+          merge-multiple: true
+
+      - name: Verify assets and publish
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          find installers -type f -print
+          mapfile -t windows_exe < <(find installers -type f -name '*_x64-setup.exe')
+          mapfile -t windows_msi < <(find installers -type f -name '*_x64_*.msi')
+          mapfile -t mac_dmg < <(find installers -type f -name '*_universal.dmg')
+          test "${#windows_exe[@]}" -eq 1
+          test "${#windows_msi[@]}" -eq 1
+          test "${#mac_dmg[@]}" -eq 1
+          assets=("${windows_exe[0]}" "${windows_msi[0]}" "${mac_dmg[0]}")
+
+          if draft="$(gh release view "$RELEASE_TAG" --json isDraft,targetCommitish 2>/dev/null)"; then
+            test "$(jq -r .isDraft <<< "$draft")" = true
+            test "$(jq -r .targetCommitish <<< "$draft")" = "$GITHUB_SHA"
+            gh release upload "$RELEASE_TAG" "${assets[@]}" --clobber
+          else
+            gh release create "$RELEASE_TAG" "${assets[@]}" --target "$GITHUB_SHA" \
+              --title "Creator Hub $RELEASE_TAG" --generate-notes --draft
+          fi
+          gh release edit "$RELEASE_TAG" --draft=false --latest

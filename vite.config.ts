@@ -3,10 +3,14 @@ import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { resolve } from 'path'
+import { fileURLToPath } from 'node:url'
+
+const projectRoot = fileURLToPath(new URL('.', import.meta.url))
 
 export default defineConfig({
   // 🚀 CHỐT CHẶN CỐT LÕI: Ép Vite coi thư mục src/renderer làm cửa ngõ chứa index.html
-  root: resolve(__dirname, 'src/renderer'),
+  root: resolve(projectRoot, 'src/renderer'),
+  envDir: projectRoot,
 
   plugins: [
     react(),
@@ -16,17 +20,17 @@ export default defineConfig({
   resolve: {
     alias: {
       // Giữ nguyên đường dẫn alias thuận tiện cho việc import trong dự án của bạn
-      '@renderer': resolve(__dirname, 'src/renderer/src')
+      '@renderer': resolve(projectRoot, 'src/renderer/src')
     }
   },
 
   build: {
     // 🚀 ĐÃ ĐƯA VÀO ĐÚNG VỊ TRÍ: Nơi xuất bản file tĩnh sau khi biên dịch
-    outDir: resolve(__dirname, 'src/renderer/dist'),
+    outDir: resolve(projectRoot, 'src/renderer/dist'),
     emptyOutDir: true,
     rollupOptions: {
       input: {
-        index: resolve(__dirname, 'src/renderer/index.html')
+        index: resolve(projectRoot, 'src/renderer/index.html')
       }
     }
   },

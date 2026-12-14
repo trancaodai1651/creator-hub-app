@@ -37,6 +37,10 @@ fn main() {
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_dialog::init()) 
         .plugin(tauri_plugin_fs::init())     
+        .setup(|app| {
+            commands::yt_dlp::start_updates(app.handle().clone());
+            Ok(())
+        })
         .manage(joiner_state) 
         .invoke_handler(tauri::generate_handler![
             get_system_health,

@@ -1,30 +1,9 @@
 import type { AccessCodeRecord, ActivityRecord, HubPermission, HubSession } from '../types/auth'
 
-const API_URL = String(import.meta.env.VITE_HUB_API_URL || '').replace(/\/$/, '')
+const API_URL = String(import.meta.env.VITE_HUB_API_URL || '').trim().replace(/\/+$/, '')
 const SESSION_KEY = 'creator_hub_session'
 const LOCAL_STATE_KEY = 'creator_hub_local_auth_v1'
-export const DEFAULT_ADMIN_USERNAME = 'trancaodai'
-export const DEFAULT_ADMIN_PASSWORD = 'Dai1651'
-export const DEFAULT_ACCESS_CODE = '1651'
-export const DEFAULT_ACCESS_CODE_ID = 'default-access-code'
-export const SECONDARY_ACCESS_CODE = '1231'
-export const SECONDARY_ACCESS_CODE_ID = 'secondary-access-code'
-export const FULL_USER_ACCESS_CODE = DEFAULT_ACCESS_CODE
-export const FULL_USER_ACCESS_CODE_ID = DEFAULT_ACCESS_CODE_ID
-const LEGACY_FULL_USER_ACCESS_CODE = '160501'
-const LEGACY_FULL_USER_ACCESS_CODE_ID = 'full-user-access-code'
-const DEFAULT_ADMIN_PASSWORD_HASH = '75f2faa1e8e186918c51e895c3109218ff73f3b48c1cb872a2de5d6782a689d2'
-const STANDARD_USER_PERMISSIONS: HubPermission[] = ['download', 'joiner', 'short_export']
-const FULL_USER_PERMISSIONS: HubPermission[] = [...STANDARD_USER_PERMISSIONS, 'tts']
-
-const BUILT_IN_ACCESS_CODES = [
-  { id: DEFAULT_ACCESS_CODE_ID, code: DEFAULT_ACCESS_CODE, label: 'Người dùng đầy đủ tính năng', permissions: FULL_USER_PERMISSIONS },
-  { id: SECONDARY_ACCESS_CODE_ID, code: SECONDARY_ACCESS_CODE, label: 'Người dùng tiêu chuẩn', permissions: STANDARD_USER_PERMISSIONS },
-  { id: LEGACY_FULL_USER_ACCESS_CODE_ID, code: LEGACY_FULL_USER_ACCESS_CODE, label: 'Mã đầy đủ tính năng cũ', permissions: FULL_USER_PERMISSIONS }
-] as const
-
-const FULL_ACCESS_CODE_IDS = new Set([FULL_USER_ACCESS_CODE_ID, LEGACY_FULL_USER_ACCESS_CODE_ID])
-const isFullAccessCode = (code?: string) => code === FULL_USER_ACCESS_CODE || code === LEGACY_FULL_USER_ACCESS_CODE
+const USER_PERMISSIONS: HubPermission[] = ['download', 'joiner', 'short_export', 'tts']
 
 interface LocalAdmin {
   username: string
@@ -37,34 +16,8 @@ interface LocalState {
   activity: ActivityRecord[]
 }
 
-const createBuiltInAccessCode = (definition: typeof BUILT_IN_ACCESS_CODES[number]): AccessCodeRecord => ({
-  id: definition.id,
-  code: definition.code,
-  label: definition.label,
-  permissions: [...definition.permissions],
-  createdAt: '2026-08-21T00:00:00.000Z',
-  useCount: 0
-})
-
-const emptyState = (): LocalState => ({
-  admin: { username: DEFAULT_ADMIN_USERNAME, passwordHash: DEFAULT_ADMIN_PASSWORD_HASH },
-  accessCodes: BUILT_IN_ACCESS_CODES.map(createBuiltInAccessCode),
-  activity: []
-})
-
-const sanitizePermissions = (permissions: HubPermission[], accessCode?: string) => {
-  const allowed = new Set<HubPermission>(['download', 'joiner', 'short_export', 'tts'])
-  const cleaned = permissions.filter(permission => allowed.has(permission) && (permission !== 'tts' || isFullAccessCode(accessCode)))
-  return isFullAccessCode(accessCode) ? [...FULL_USER_PERMISSIONS] : Array.from(new Set(cleaned))
-}
-
-const normalizeUserPermissions = (permissions: HubPermission[], accessCodeId?: string) => {
-  if (FULL_ACCESS_CODE_IDS.has(accessCodeId || '')) return [...FULL_USER_PERMISSIONS]
-  if (accessCodeId === SECONDARY_ACCESS_CODE_ID) return [...STANDARD_USER_PERMISSIONS]
-  return sanitizePermissions(permissions, '')
-}
-
-export const isBuiltInAccessCode = (record: Pick<AccessCodeRecord, 'id' | 'code'>) => BUILT_IN_ACCESS_CODES.some(item => item.id === record.id || item.code === record.code)
+const sanitizePermissions = (permissions: HubPermission[] = []) =>
+  Array.from(new Set(permissions.filter(permission => USER_PERMISSIONS.includes(permission))))
 
 const writeLocalState = (state: LocalState) => {
   localStorage.setItem(LOCAL_STATE_KEY, JSON.stringify(state))
@@ -72,53 +25,14 @@ const writeLocalState = (state: LocalState) => {
 
 const readLocalState = (): LocalState => {
   try {
-    const parsed = JSON.parse(localStorage.getItem(LOCAL_STATE_KEY) || '')
-    const state: LocalState = {
+    const parsed = JSON.parse(localStorage.getItem(LOCAL_STATE_KEY) || '{}')
+    return {
       admin: parsed.admin,
       accessCodes: Array.isArray(parsed.accessCodes) ? parsed.accessCodes : [],
       activity: Array.isArray(parsed.activity) ? parsed.activity : []
     }
-    let changed = false
-    if (!state.admin) {
-      state.admin = { username: DEFAULT_ADMIN_USERNAME, passwordHash: DEFAULT_ADMIN_PASSWORD_HASH }
-      changed = true
-    }
-    for (const definition of BUILT_IN_ACCESS_CODES) {
-      const matches = state.accessCodes.filter(item => item.id === definition.id || item.code === definition.code)
-      const record = matches[0]
-      if (!record) {
-        state.accessCodes.unshift(createBuiltInAccessCode(definition))
-        changed = true
-        continue
-      }
-      const expectedPermissions = [...definition.permissions]
-      if (record.id !== definition.id || record.code !== definition.code || record.label !== definition.label || JSON.stringify(record.permissions || []) !== JSON.stringify(expectedPermissions) || record.revokedAt || record.expiresAt) {
-        record.id = definition.id
-        record.code = definition.code
-        record.label = definition.label
-        record.permissions = expectedPermissions
-        delete record.revokedAt
-        delete record.expiresAt
-        changed = true
-      }
-      if (matches.length > 1) {
-        state.accessCodes = state.accessCodes.filter(item => item === record || !matches.includes(item))
-        changed = true
-      }
-    }
-    for (const record of state.accessCodes) {
-      const permissions = sanitizePermissions(record.permissions || [], record.code)
-      if (JSON.stringify(record.permissions || []) !== JSON.stringify(permissions)) {
-        record.permissions = permissions
-        changed = true
-      }
-    }
-    if (changed) writeLocalState(state)
-    return state
   } catch {
-    const state = emptyState()
-    writeLocalState(state)
-    return state
+    return { accessCodes: [], activity: [] }
   }
 }
 
@@ -130,14 +44,49 @@ const hashText = async (value: string) => {
   return Array.from(new Uint8Array(digest)).map(byte => byte.toString(16).padStart(2, '0')).join('')
 }
 
-const request = async <T>(path: string, options: RequestInit = {}, token?: string): Promise<T> => {
+export class HubRequestError extends Error {
+  constructor(message: string, public readonly status?: number, public readonly retryable = false) {
+    super(message)
+    this.name = 'HubRequestError'
+  }
+}
+
+const requestOnce = async <T>(path: string, options: RequestInit, token?: string): Promise<T> => {
   const headers = new Headers(options.headers)
-  headers.set('Content-Type', 'application/json')
+  headers.set('Accept', 'application/json')
+  if (options.body) headers.set('Content-Type', 'application/json')
   if (token) headers.set('Authorization', `Bearer ${token}`)
-  const response = await fetch(`${API_URL}${path}`, { ...options, headers })
-  const body = await response.json().catch(() => ({}))
-  if (!response.ok) throw new Error(body.message || body.error || `Request failed (${response.status})`)
-  return body as T
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 8000)
+  try {
+    const response = await fetch(`${API_URL}${path}`, { ...options, headers, signal: controller.signal })
+    const body = await response.json().catch(() => null)
+    if (!response.ok) {
+      const message = body?.message || body?.error || `Creator Hub API returned HTTP ${response.status}.`
+      throw new HubRequestError(message, response.status, [502, 503, 504].includes(response.status))
+    }
+    if (!body || typeof body !== 'object') {
+      if (controller.signal.aborted) throw new HubRequestError('Creator Hub API timed out.', undefined, true)
+      throw new HubRequestError('Creator Hub API returned invalid data.')
+    }
+    return body as T
+  } catch (error) {
+    if (error instanceof HubRequestError) throw error
+    const message = controller.signal.aborted ? 'Creator Hub API timed out.' : 'Could not reach the Creator Hub API.'
+    throw new HubRequestError(message, undefined, true)
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+const request = async <T>(path: string, options: RequestInit = {}, token?: string): Promise<T> => {
+  try {
+    return await requestOnce<T>(path, options, token)
+  } catch (error) {
+    if ((options.method ?? 'GET') !== 'GET' || !(error instanceof HubRequestError && error.retryable)) throw error
+    await new Promise(resolve => setTimeout(resolve, 400))
+    return requestOnce<T>(path, options, token)
+  }
 }
 
 export const accountService = {
@@ -146,17 +95,23 @@ export const accountService = {
   getSession: (): HubSession | null => {
     try {
       const session = JSON.parse(localStorage.getItem(SESSION_KEY) || 'null') as HubSession | null
-      return session?.role === 'user' ? { ...session, permissions: normalizeUserPermissions(session.permissions, session.accessCodeId) } : session
+      if (!session || typeof session.token !== 'string') return null
+      const isLocalSession = session.token.startsWith('local-')
+      if (isLocalSession !== !API_URL) return null
+      return session?.role === 'user' ? { ...session, permissions: sanitizePermissions(session.permissions) } : session
     } catch { return null }
   },
   setSession: (session: HubSession) => localStorage.setItem(SESSION_KEY, JSON.stringify(session)),
   clearSession: () => localStorage.removeItem(SESSION_KEY),
 
   setupAdmin: async (username: string, password: string) => {
-    if (API_URL) return request<{ session: HubSession }>('/auth/admin/setup', { method: 'POST', body: JSON.stringify({ username, password }) })
+    if (API_URL) throw new Error('Thiết lập tài khoản quản trị trên máy chủ Creator Hub.')
+    username = username.trim()
+    if (!username || password.length < 8) throw new Error('Nhập tài khoản và mật khẩu tối thiểu 8 ký tự.')
+    const passwordHash = await hashText(password)
     const state = readLocalState()
     if (state.admin) throw new Error('Tài khoản admin local đã được thiết lập.')
-    state.admin = { username, passwordHash: await hashText(password) }
+    state.admin = { username, passwordHash }
     writeLocalState(state)
     return { session: { token: makeToken(), role: 'admin' as const, username, displayName: username, permissions: [] as HubPermission[] } }
   },
@@ -165,14 +120,14 @@ export const accountService = {
     if (API_URL) return request<{ session: HubSession }>('/auth/admin/login', { method: 'POST', body: JSON.stringify({ username, password }) })
     const state = readLocalState()
     if (!state.admin) throw new Error('Chưa có admin local. Hãy chọn thiết lập admin lần đầu.')
-    if (state.admin.username !== username || state.admin.passwordHash !== await hashText(password)) throw new Error('Sai tài khoản hoặc mật khẩu admin.')
+    if (state.admin.username !== username.trim() || state.admin.passwordHash !== await hashText(password)) throw new Error('Sai tài khoản hoặc mật khẩu admin.')
     return { session: { token: makeToken(), role: 'admin' as const, username, displayName: username, permissions: [] as HubPermission[] } }
   },
 
   loginWithAccessCode: async (code: string) => {
     if (API_URL) {
       const response = await request<{ session: HubSession }>('/auth/access-code', { method: 'POST', body: JSON.stringify({ code }) })
-      return { session: { ...response.session, permissions: normalizeUserPermissions(response.session.permissions, response.session.accessCodeId) } }
+      return { session: { ...response.session, permissions: sanitizePermissions(response.session.permissions) } }
     }
     const state = readLocalState()
     const normalized = code.trim().toUpperCase()
@@ -183,11 +138,15 @@ export const accountService = {
     state.activity.unshift({ id: crypto.randomUUID(), createdAt: new Date().toISOString(), username: record.label || `user-${record.id.slice(0, 6)}`, accessCodeId: record.id, feature: 'auth', action: 'login_access_code', resource: 'Đăng nhập ứng dụng', metadata: {} })
     state.activity = state.activity.slice(0, 1000)
     writeLocalState(state)
-    return { session: { token: makeToken(), role: 'user' as const, username: record.label || `user-${record.id.slice(0, 6)}`, displayName: record.label || 'Người dùng bên ngoài', permissions: normalizeUserPermissions(record.permissions, record.id), accessCodeId: record.id } }
+    return { session: { token: makeToken(), role: 'user' as const, username: record.label || `user-${record.id.slice(0, 6)}`, displayName: record.label || 'Người dùng bên ngoài', permissions: sanitizePermissions(record.permissions), accessCodeId: record.id } }
   },
 
   listAccessCodes: async (session: HubSession) => {
-    if (API_URL) return (await request<{ accessCodes: AccessCodeRecord[] }>('/admin/access-codes', {}, session.token)).accessCodes
+    if (API_URL) {
+      const { accessCodes } = await request<{ accessCodes: AccessCodeRecord[] }>('/admin/access-codes', {}, session.token)
+      if (!Array.isArray(accessCodes)) throw new HubRequestError('Invalid access code list.')
+      return accessCodes
+    }
     return readLocalState().accessCodes
   },
 
@@ -196,7 +155,7 @@ export const accountService = {
     const state = readLocalState()
     const code = input.code?.trim().toUpperCase() || `CH-${crypto.randomUUID().replace(/-/g, '').slice(0, 8).toUpperCase()}`
     if (state.accessCodes.some(item => item.code === code && !item.revokedAt)) throw new Error('Mã truy cập này đã tồn tại.')
-    const record: AccessCodeRecord = { id: crypto.randomUUID(), code, label: input.label.trim() || 'Người dùng bên ngoài', permissions: sanitizePermissions(input.permissions, code), createdAt: new Date().toISOString(), expiresAt: input.expiresAt || undefined, useCount: 0 }
+    const record: AccessCodeRecord = { id: crypto.randomUUID(), code, label: input.label.trim() || 'Người dùng bên ngoài', permissions: sanitizePermissions(input.permissions), createdAt: new Date().toISOString(), expiresAt: input.expiresAt || undefined, useCount: 0 }
     state.accessCodes.unshift(record)
     writeLocalState(state)
     return record
@@ -207,11 +166,10 @@ export const accountService = {
     const state = readLocalState()
     const record = state.accessCodes.find(item => item.id === id)
     if (!record) throw new Error('Không tìm thấy mã truy cập.')
-    if (isBuiltInAccessCode(record)) throw new Error('Mã truy cập tích hợp không thể sửa.')
     const normalizedCode = input.code.trim().toUpperCase()
     if (!normalizedCode) throw new Error('Mã truy cập không được để trống.')
     if (state.accessCodes.some(item => item.id !== id && item.code === normalizedCode && !item.revokedAt)) throw new Error('Mã truy cập này đã tồn tại.')
-    Object.assign(record, { code: normalizedCode, label: input.label.trim() || 'Người dùng bên ngoài', permissions: sanitizePermissions(input.permissions, normalizedCode), expiresAt: input.expiresAt || undefined })
+    Object.assign(record, { code: normalizedCode, label: input.label.trim() || 'Người dùng bên ngoài', permissions: sanitizePermissions(input.permissions), expiresAt: input.expiresAt || undefined })
     writeLocalState(state)
     return record
   },
@@ -220,13 +178,16 @@ export const accountService = {
     if (API_URL) { await request(`/admin/access-codes/${encodeURIComponent(id)}`, { method: 'DELETE' }, session.token); return }
     const state = readLocalState()
     const record = state.accessCodes.find(item => item.id === id)
-    if (record && isBuiltInAccessCode(record)) throw new Error('Mã truy cập tích hợp không thể bị thu hồi.')
     if (record) record.revokedAt = new Date().toISOString()
     writeLocalState(state)
   },
 
   listActivity: async (session: HubSession) => {
-    if (API_URL) return (await request<{ activity: ActivityRecord[] }>('/admin/activity', {}, session.token)).activity
+    if (API_URL) {
+      const { activity } = await request<{ activity: ActivityRecord[] }>('/admin/activity', {}, session.token)
+      if (!Array.isArray(activity)) throw new HubRequestError('Invalid activity list.')
+      return activity
+    }
     return readLocalState().activity
   },
 
@@ -243,13 +204,8 @@ export const accountService = {
   }
 }
 
-const ADMIN_ONLY_PERMISSIONS = new Set<HubPermission>(['view_activity', 'manage_access_codes'])
+export const hasPermission = (session: HubSession | null, permission: HubPermission) =>
+  Boolean(session && (session.role === 'admin' || (USER_PERMISSIONS.includes(permission) && session.permissions.includes(permission))))
 
-export const hasPermission = (session: HubSession | null, permission: HubPermission) => {
-  if (!session) return false
-  if (session.role === 'admin') return true
-  if (FULL_ACCESS_CODE_IDS.has(session.accessCodeId || '') && !ADMIN_ONLY_PERMISSIONS.has(permission)) return true
-  return Boolean(session.permissions.includes(permission))
-}
-
-export const hasFullFeatureAccess = (session: HubSession | null) => Boolean(session && (session.role === 'admin' || FULL_ACCESS_CODE_IDS.has(session.accessCodeId || '')))
+export const hasFullFeatureAccess = (session: HubSession | null) =>
+  Boolean(session && (session.role === 'admin' || USER_PERMISSIONS.every(permission => session.permissions.includes(permission))))

@@ -13,3 +13,4 @@ pub mod short_export;
 pub mod highlight;
 pub mod watermark;
 pub mod media_export;
+pub mod yt_dlp;

@@ -1,5 +1,4 @@
 use tauri::{AppHandle, Emitter};
-use tauri_plugin_shell::ShellExt;
 use serde_json::{json, Value};
 use tauri::Manager;
 use std::fs;
@@ -7,6 +6,8 @@ use std::process::Command;
 #[cfg(target_os = "windows")]
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
+
+use super::yt_dlp;
 
 // =======================================================================
 // 🚀 HÀM TỰ ĐỘNG MỞ VIDEO BẰNG TRÌNH PHÁT MẶC ĐỊNH CỦA HỆ ĐIỀU HÀNH
@@ -109,7 +110,7 @@ fn build_download_args(
     embedded_fallback: bool,
 ) -> Vec<String> {
     let mut args = vec![
-        url.to_string(), "-o".to_string(), output_template.to_string(),
+        "-o".to_string(), output_template.to_string(),
         "--ffmpeg-location".to_string(), ffmpeg_location.to_string(),
         "-f".to_string(), format_filter.to_string(),
         "--merge-output-format".to_string(), merge_format.to_string(),
@@ -118,33 +119,50 @@ fn build_download_args(
         "--no-update".to_string(),
         "--ignore-config".to_string(),
         "--no-playlist".to_string(),
+        "--socket-timeout".to_string(), "15".to_string(),
         "--retries".to_string(), "5".to_string(),
         "--fragment-retries".to_string(), "5".to_string(),
         "--file-access-retries".to_string(), "3".to_string(),
         "--windows-filenames".to_string(),
     ];
     add_youtube_runtime_args(&mut args, url, deno_exe, embedded_fallback);
+    args.extend(["--".to_string(), url.to_string()]);
     args
+}
+
+fn discovery_args(resource_dir: &Path, target: &str) -> Vec<String> {
+    let mut args = [
+        "--dump-single-json", "--flat-playlist", "--no-warnings", "--no-update",
+        "--ignore-config", "--socket-timeout", "12", "--retries", "2",
+        "--extractor-retries", "2",
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect();
+    let deno = resource_dir.join("resources").join("deno.exe");
+    let youtube_target = if target.starts_with("ytsearch") { "https://www.youtube.com" } else { target };
+    add_youtube_runtime_args(&mut args, youtube_target, &deno, false);
+    args.extend(["--".to_string(), target.to_string()]);
+    args
+}
+
+async fn discover(app: &AppHandle, target: &str) -> Result<Value, String> {
+    let resource_dir = app.path().resource_dir().map_err(|error| error.to_string())?;
+    let output = yt_dlp::command(app)?
+        .args(discovery_args(&resource_dir, target))
+        .output()
+        .await
+        .map_err(|error| error.to_string())?;
+    if !output.status.success() {
+        return Err(sidecar_output_error(&output.stderr, "yt-dlp extractor failed."));
+    }
+    serde_json::from_slice(&output.stdout)
+        .map_err(|error| format!("Invalid video metadata from yt-dlp: {error}"))
 }
 
 #[tauri::command]
 pub async fn get_video_info(app: AppHandle, url: String) -> Result<Value, String> {
-    let sidecar = app.shell().sidecar("yt-dlp").map_err(|e| e.to_string())?;
-    let resource_dir = app.path().resource_dir().map_err(|e| e.to_string())?;
-    let deno_exe = resource_dir.join("resources").join("deno.exe");
-    let mut info_args = vec![
-        "--dump-single-json".to_string(), "--flat-playlist".to_string(),
-        "--no-warnings".to_string(), "--no-update".to_string(),
-        "--ignore-config".to_string(), url.clone()
-    ];
-    add_youtube_runtime_args(&mut info_args, &url, &deno_exe, false);
-    let output = sidecar.args(info_args).output().await.map_err(|e| e.to_string())?;
-    if !output.status.success() {
-        return Err(format!("yt-dlp could not read video info: {}", sidecar_output_error(&output.stderr, "unknown extractor error")));
-    }
-    
-    let stdout_str = String::from_utf8_lossy(&output.stdout);
-    let metadata: Value = serde_json::from_str(&stdout_str).map_err(|e| e.to_string())?;
+    let metadata = discover(&app, &url).await?;
 
     if metadata["_type"].as_str() == Some("playlist") || metadata["entries"].is_array() {
         let mut entries_list = Vec::new();
@@ -236,7 +254,7 @@ pub async fn download_video(
     let mut download_failed: bool;
 
     loop {
-        let sidecar = app.shell().sidecar("yt-dlp").map_err(|e| e.to_string())?;
+        let sidecar = yt_dlp::command(&app)?;
         let args = build_download_args(
             &url,
             &output_template,
@@ -403,12 +421,8 @@ pub async fn download_video(
 
 #[tauri::command]
 pub async fn search_video(app: AppHandle, keyword: String, limit: u32) -> Result<Value, String> {
-    let sidecar = app.shell().sidecar("yt-dlp").map_err(|e| e.to_string())?;
     let search_str = format!("ytsearch{}:{}", limit, keyword);
-
-    let output = sidecar.args([&search_str, "--dump-single-json", "--flat-playlist"]).output().await.map_err(|e| e.to_string())?;
-    let stdout_str = String::from_utf8_lossy(&output.stdout);
-    let metadata: Value = serde_json::from_str(&stdout_str).map_err(|e| e.to_string())?;
+    let metadata = discover(&app, &search_str).await?;
     
     if let Some(entries) = metadata["entries"].as_array() {
         let results: Vec<Value> = entries.iter().map(|e| {

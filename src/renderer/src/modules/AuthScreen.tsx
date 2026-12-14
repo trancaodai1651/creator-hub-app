@@ -4,13 +4,14 @@ import type { HubSession } from '../types/auth'
 
 interface AuthScreenProps {
   isDark: boolean
+  t: (key: string) => string
   onThemeToggle: () => void
   onAuthenticated: (session: HubSession) => void
 }
 
-export const AuthScreen: React.FC<AuthScreenProps> = ({ isDark, onThemeToggle, onAuthenticated }) => {
-  const [mode, setMode] = useState<'admin' | 'user'>('user')
-  const [setupMode] = useState(false)
+export const AuthScreen: React.FC<AuthScreenProps> = ({ isDark, t, onThemeToggle, onAuthenticated }) => {
+  const [setupMode] = useState(() => !accountService.isRemoteConfigured && !accountService.hasLocalAdmin())
+  const [mode, setMode] = useState<'admin' | 'user'>(setupMode ? 'admin' : 'user')
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
@@ -76,7 +77,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ isDark, onThemeToggle, o
 
             <div className={`mb-6 grid grid-cols-2 rounded-2xl border p-1 ${isDark ? 'border-white/10 bg-white/5' : 'border-zinc-200 bg-zinc-100/70'}`}>
               <button type="button" onClick={() => { setMode('user'); setError('') }} className={`rounded-xl px-3 py-2.5 text-sm font-medium transition ${mode === 'user' ? 'bg-blue-500 text-white shadow-md' : 'opacity-55 hover:opacity-100'}`}>Đăng nhập bằng mã</button>
-              <button type="button" onClick={() => { setMode('admin'); setError('') }} className={`rounded-xl px-3 py-2.5 text-sm font-medium transition ${mode === 'admin' ? 'bg-red-500 text-white shadow-md' : 'opacity-55 hover:opacity-100'}`}>Đăng nhập quản trị</button>
+              <button type="button" onClick={() => { setMode('admin'); setError('') }} className={`rounded-xl px-3 py-2.5 text-sm font-medium transition ${mode === 'admin' ? 'bg-red-500 text-white shadow-md' : 'opacity-55 hover:opacity-100'}`}>{setupMode ? t('authCreateAdmin') : 'Đăng nhập quản trị'}</button>
             </div>
 
             <form onSubmit={submit} className="space-y-4">
@@ -91,7 +92,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ isDark, onThemeToggle, o
                   <label className="block text-sm font-medium">Tài khoản<input autoFocus value={username} onChange={event => setUsername(event.target.value)} placeholder="admin" required className={`mt-2 w-full rounded-2xl border px-4 py-3.5 outline-none transition focus:border-red-500 ${isDark ? 'border-white/10 bg-white/5' : 'border-zinc-200 bg-white/80'}`} /></label>
                   <label className="block text-sm font-medium">Mật khẩu<input type="password" value={password} onChange={event => setPassword(event.target.value)} placeholder="Tối thiểu 8 ký tự" required className={`mt-2 w-full rounded-2xl border px-4 py-3.5 outline-none transition focus:border-red-500 ${isDark ? 'border-white/10 bg-white/5' : 'border-zinc-200 bg-white/80'}`} /></label>
                   {setupMode && <label className="block text-sm font-medium">Xác nhận mật khẩu<input type="password" value={confirmPassword} onChange={event => setConfirmPassword(event.target.value)} placeholder="Nhập lại mật khẩu" required className={`mt-2 w-full rounded-2xl border px-4 py-3.5 outline-none transition focus:border-red-500 ${isDark ? 'border-white/10 bg-white/5' : 'border-zinc-200 bg-white/80'}`} /></label>}
-                  <p className="text-xs opacity-50">Tài khoản mặc định: `trancaodai` · Mật khẩu mặc định: `Dai1651`</p>
+                  {setupMode && <p className="text-xs opacity-50">{t('authCreateAdminHint')}</p>}
                 </>
               )}
               {error && <p className="rounded-2xl border border-red-500/20 bg-red-500/10 px-4 py-3 text-xs leading-relaxed text-red-500">{error}</p>}

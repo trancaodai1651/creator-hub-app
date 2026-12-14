@@ -8,14 +8,8 @@ const root = path.dirname(fileURLToPath(import.meta.url))
 const dataFile = process.env.HUB_DATA_FILE || path.join(root, 'data.json')
 const port = Number(process.env.PORT || 8787)
 const userPermissions = new Set(['download', 'joiner', 'short_export', 'tts'])
-const defaultAccessCodeId = 'default-access-code'
-const secondaryAccessCodeId = 'secondary-access-code'
-const fullUserAccessCodeId = 'full-user-access-code'
-const defaultAdminUsername = process.env.HUB_ADMIN_USERNAME || 'trancaodai'
-const defaultAdminPassword = process.env.HUB_ADMIN_PASSWORD || 'Dai1651'
-const defaultAccessCode = '1651'
-const secondaryAccessCode = '1231'
-const legacyFullUserAccessCode = '160501'
+const adminUsername = process.env.HUB_ADMIN_USERNAME?.trim()
+const adminPassword = process.env.HUB_ADMIN_PASSWORD
 const sessions = new Map()
 
 const readData = () => {
@@ -34,63 +28,19 @@ const passwordHash = (password, salt = crypto.randomBytes(16).toString('hex')) =
 const validPassword = (password, stored) => { const [, salt, expected] = String(stored || '').split('$'); if (!salt || !expected) return false; const actual = crypto.scryptSync(password, salt, 64).toString('hex'); return crypto.timingSafeEqual(Buffer.from(actual), Buffer.from(expected)) }
 const createSession = (payload) => { const value = token(); sessions.set(value, { ...payload, expiresAt: Date.now() + 1000 * 60 * 60 * 24 * 14 }); return value }
 const auth = (req, requiredRole) => { const value = String(req.headers.authorization || '').replace(/^Bearer\s+/i, ''); const session = sessions.get(value); if (!session || session.expiresAt < Date.now() || (requiredRole && session.role !== requiredRole)) return null; return { ...session, token: value } }
-const standardUserPermissions = () => Array.from(userPermissions).filter(value => value !== 'tts')
-const fullUserPermissions = () => Array.from(userPermissions)
-const isFullAccessCode = code => code === defaultAccessCode || code === legacyFullUserAccessCode
-const cleanPermissions = (input, code = '') => {
-  const values = Array.isArray(input) ? input.filter(value => userPermissions.has(value) && (value !== 'tts' || isFullAccessCode(code))) : []
-  return isFullAccessCode(code) ? fullUserPermissions() : Array.from(new Set(values))
-}
+const cleanPermissions = input =>
+  Array.isArray(input) ? Array.from(new Set(input.filter(value => userPermissions.has(value)))) : []
 const createAccessCode = (body) => {
   const code = String(body.code || `CH-${crypto.randomBytes(4).toString('hex').toUpperCase()}`).trim().toUpperCase().slice(0, 40)
-  return { id: id(), code, label: String(body.label || 'Người dùng bên ngoài').trim().slice(0, 80), permissions: cleanPermissions(body.permissions, code), createdAt: new Date().toISOString(), expiresAt: body.expiresAt || undefined, useCount: 0 }
+  return { id: id(), code, label: String(body.label || 'Người dùng bên ngoài').trim().slice(0, 80), permissions: cleanPermissions(body.permissions), createdAt: new Date().toISOString(), expiresAt: body.expiresAt || undefined, useCount: 0 }
 }
-const builtInAccessCodes = [
-  { id: defaultAccessCodeId, code: defaultAccessCode, label: 'Người dùng đầy đủ tính năng', permissions: fullUserPermissions() },
-  { id: secondaryAccessCodeId, code: secondaryAccessCode, label: 'Người dùng tiêu chuẩn', permissions: standardUserPermissions() },
-  { id: fullUserAccessCodeId, code: legacyFullUserAccessCode, label: 'Mã đầy đủ tính năng cũ', permissions: fullUserPermissions() }
-]
-const isBuiltInAccessCode = record => builtInAccessCodes.some(item => item.id === record?.id || item.code === record?.code)
-
-const ensureDefaults = () => {
-  let changed = false
-  if (!data.admin) {
-    data.admin = { username: defaultAdminUsername, passwordHash: passwordHash(defaultAdminPassword), displayName: defaultAdminUsername }
-    changed = true
+if (!data.admin) {
+  if (!adminUsername || !adminPassword || adminPassword.length < 8) {
+    throw new Error('Set HUB_ADMIN_USERNAME and HUB_ADMIN_PASSWORD to provision the server administrator.')
   }
-  for (const definition of builtInAccessCodes) {
-    const matches = data.accessCodes.filter(item => item.id === definition.id || item.code === definition.code)
-    const record = matches[0]
-    if (!record) {
-      data.accessCodes.unshift({ ...definition, createdAt: '2026-08-21T00:00:00.000Z', useCount: 0 })
-      changed = true
-      continue
-    }
-    if (record.id !== definition.id || record.code !== definition.code || record.label !== definition.label || JSON.stringify(record.permissions || []) !== JSON.stringify(definition.permissions) || record.revokedAt || record.expiresAt) {
-      record.id = definition.id
-      record.code = definition.code
-      record.label = definition.label
-      record.permissions = [...definition.permissions]
-      delete record.revokedAt
-      delete record.expiresAt
-      changed = true
-    }
-    if (matches.length > 1) {
-      data.accessCodes = data.accessCodes.filter(item => item === record || !matches.includes(item))
-      changed = true
-    }
-  }
-  for (const record of data.accessCodes) {
-    const permissions = cleanPermissions(record.permissions, record.code)
-    if (JSON.stringify(record.permissions || []) !== JSON.stringify(permissions)) {
-      record.permissions = permissions
-      changed = true
-    }
-  }
-  if (changed) persist()
+  data.admin = { username: adminUsername, passwordHash: passwordHash(adminPassword), displayName: adminUsername }
+  persist()
 }
-
-ensureDefaults()
 
 const server = http.createServer(async (req, res) => {
   if (req.method === 'OPTIONS') return json(res, 204, {})
@@ -98,13 +48,7 @@ const server = http.createServer(async (req, res) => {
   try {
     if (req.method === 'GET' && url.pathname === '/health') return json(res, 200, { ok: true })
     if (req.method === 'POST' && url.pathname === '/api/auth/admin/setup') {
-      if (data.admin) return json(res, 409, { message: 'Admin đã được thiết lập.' })
-      const body = await readBody(req)
-      if (!body.username || String(body.password || '').length < 8) return json(res, 400, { message: 'Tài khoản và mật khẩu tối thiểu 8 ký tự là bắt buộc.' })
-      data.admin = { username: String(body.username).trim(), passwordHash: passwordHash(String(body.password)), displayName: String(body.username).trim() }
-      persist()
-      const session = { role: 'admin', username: data.admin.username, displayName: data.admin.displayName, permissions: [] }
-      return json(res, 200, { session: { ...session, token: createSession(session) } })
+      return json(res, 409, { message: 'Thiết lập tài khoản quản trị qua cấu hình máy chủ.' })
     }
     if (req.method === 'POST' && url.pathname === '/api/auth/admin/login') {
       const body = await readBody(req)
@@ -136,7 +80,6 @@ const server = http.createServer(async (req, res) => {
       if (!auth(req, 'admin')) return json(res, 401, { message: 'Admin authentication required.' })
       const record = data.accessCodes.find(item => item.id === decodeURIComponent(url.pathname.split('/').pop()))
       if (!record) return json(res, 404, { message: 'Access code not found.' })
-      if (isBuiltInAccessCode(record)) return json(res, 409, { message: 'Mã truy cập tích hợp không thể sửa.' })
       if (record.revokedAt) return json(res, 409, { message: 'Không thể sửa access code đã thu hồi.' })
       const body = await readBody(req)
       const code = String(body.code || '').trim().toUpperCase().slice(0, 40)
@@ -144,7 +87,7 @@ const server = http.createServer(async (req, res) => {
       if (data.accessCodes.some(item => item.id !== record.id && item.code === code && !item.revokedAt)) return json(res, 409, { message: 'Access code này đã tồn tại.' })
       record.code = code
       record.label = String(body.label || 'Người dùng bên ngoài').trim().slice(0, 80)
-      record.permissions = cleanPermissions(body.permissions, code)
+      record.permissions = cleanPermissions(body.permissions)
       record.expiresAt = body.expiresAt || undefined
       persist()
       return json(res, 200, { accessCode: record })
@@ -153,7 +96,6 @@ const server = http.createServer(async (req, res) => {
       if (!auth(req, 'admin')) return json(res, 401, { message: 'Admin authentication required.' })
       const record = data.accessCodes.find(item => item.id === decodeURIComponent(url.pathname.split('/').pop()))
       if (!record) return json(res, 404, { message: 'Access code not found.' })
-      if (isBuiltInAccessCode(record)) return json(res, 409, { message: 'Mã truy cập tích hợp không thể bị thu hồi.' })
       record.revokedAt = new Date().toISOString(); persist(); return json(res, 200, { ok: true })
     }
     if (req.method === 'GET' && url.pathname === '/api/admin/activity') {

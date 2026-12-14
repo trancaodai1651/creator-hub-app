@@ -2,13 +2,16 @@ use std::fs::File;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
 
 use reqwest::header::USER_AGENT;
+use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter};
 
 const RELEASES_URL: &str = "https://api.github.com/repos/trancaodai1651/creator-hub-app/releases/latest";
+const RELEASE_PAGE: &str = "https://github.com/trancaodai1651/creator-hub-app/releases/tag";
 
 #[derive(Debug, Deserialize)]
 struct GithubAsset {
@@ -19,7 +22,6 @@ struct GithubAsset {
 #[derive(Debug, Deserialize)]
 struct GithubRelease {
     tag_name: String,
-    html_url: String,
     body: Option<String>,
     assets: Vec<GithubAsset>,
 }
@@ -37,14 +39,21 @@ pub struct UpdateInfo {
 }
 
 fn version_parts(version: &str) -> Option<[u64; 3]> {
-    let clean = version.trim().trim_start_matches('v').split('-').next()?;
-    let mut parts = clean.split('.').map(|part| part.parse::<u64>().ok());
-    Some([parts.next()??, parts.next().unwrap_or(Some(0))?, parts.next().unwrap_or(Some(0))?])
+    let version = version.trim();
+    let version = version.strip_prefix('v').unwrap_or(version);
+    let mut parts = version.split('.').map(str::parse::<u64>);
+    let numeric = [parts.next()?.ok()?, parts.next()?.ok()?, parts.next()?.ok()?];
+    (parts.next().is_none() && format!("{}.{}.{}", numeric[0], numeric[1], numeric[2]) == version)
+        .then_some(numeric)
 }
 
 fn is_newer_version(latest: &str, current: &str) -> bool {
     match (version_parts(latest), version_parts(current)) {
         (Some(latest), Some(current)) => latest > current,
+        (Some(latest), None) => current
+            .split_once('-')
+            .and_then(|(base, _)| version_parts(base))
+            .is_some_and(|base| latest >= base),
         _ => false,
     }
 }
@@ -72,44 +81,50 @@ fn select_asset(assets: &[GithubAsset]) -> Option<&GithubAsset> {
 #[tauri::command]
 pub async fn check_for_updates(app: AppHandle) -> Result<UpdateInfo, String> {
     let current_version = app.package_info().version.to_string();
-    let client = reqwest::Client::new();
-    let release = client
+    let client = reqwest::Client::builder()
+        .https_only(true)
+        .timeout(Duration::from_secs(12))
+        .build()
+        .map_err(|error| format!("GitHub update check failed: {error}"))?;
+    let response = client
         .get(RELEASES_URL)
         .header(USER_AGENT, "Creator-Hub-Updater")
         .send()
         .await
-        .map_err(|error| format!("GitHub update check failed: {error}"))?
+        .map_err(|error| format!("GitHub update check failed: {error}"))?;
+    if response.status() == StatusCode::NOT_FOUND {
+        return Ok(UpdateInfo {
+            has_update: false,
+            current_version,
+            latest_version: None,
+            release_notes: None,
+            download_url: None,
+            file_name: None,
+            release_url: None,
+        });
+    }
+    let release = response
         .error_for_status()
         .map_err(|error| format!("GitHub update check failed: {error}"))?
         .json::<GithubRelease>()
         .await
         .map_err(|error| format!("Invalid GitHub release response: {error}"))?;
 
-    let latest_version = release.tag_name.trim_start_matches('v').to_string();
-    if !is_newer_version(&latest_version, &current_version) {
-        return Ok(UpdateInfo {
-            has_update: false,
-            current_version,
-            latest_version: Some(latest_version),
-            release_notes: None,
-            download_url: None,
-            file_name: None,
-            release_url: Some(release.html_url),
-        });
+    if version_parts(&release.tag_name).is_none() {
+        return Err("GitHub release tags must use vMAJOR.MINOR.PATCH.".into());
     }
-
-    let release_url = release.html_url.clone();
-    let asset = select_asset(&release.assets)
-        .ok_or_else(|| "No installer asset was published for this platform.".to_string())?;
+    let latest_version = release.tag_name.trim_start_matches('v').to_string();
+    let has_update = is_newer_version(&latest_version, &current_version);
+    let asset = has_update.then(|| select_asset(&release.assets)).flatten();
 
     Ok(UpdateInfo {
-        has_update: true,
+        has_update,
         current_version,
         latest_version: Some(latest_version),
-        release_notes: release.body.clone(),
-        download_url: Some(asset.browser_download_url.clone()),
-        file_name: Some(asset.name.clone()),
-        release_url: Some(release_url),
+        release_notes: release.body.filter(|_| has_update),
+        download_url: asset.map(|asset| asset.browser_download_url.clone()),
+        file_name: asset.map(|asset| asset.name.clone()),
+        release_url: Some(format!("{RELEASE_PAGE}/{}", release.tag_name)),
     })
 }
 

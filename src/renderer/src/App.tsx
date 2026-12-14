@@ -31,6 +31,7 @@ import { useUninstaller } from './hooks/useUninstaller'
 import { useCleaner } from './hooks/useCleaner'
 import { useChatbot } from './hooks/useChatbot'
 import { usePublisher } from './hooks/usePublisher'
+import { useAppUpdate } from './hooks/updates/useAppUpdate'
 import { useWatermark } from './hooks/watermark/useWatermark'
 import { tauriApi } from './utils/tauriAdapter'
 import { accountService, hasFullFeatureAccess, hasPermission } from './utils/accountService'
@@ -63,6 +64,7 @@ export default function App() {
   const [geminiKey, setGeminiKey] = useState(() => localStorage.getItem('hub_gemini_key') || String(import.meta.env.VITE_GEMINI_API_KEY || ''))
   const [isFirstRun, setIsFirstRun] = useState(() => localStorage.getItem('hub_first_run') !== 'false')
   const [customModal, setCustomModal] = useState<any>(null)
+  const [releaseOpenError, setReleaseOpenError] = useState(false)
   const [updateProgress, setUpdateProgress] = useState<{ show: boolean; msg: string; percent: number } | null>(null)
   const [bootState, setBootState] = useState<'booting' | 'fading' | 'done'>('booting')
   const [bootProgress, setBootProgress] = useState(0)
@@ -84,6 +86,7 @@ export default function App() {
   const chat = useChatbot(t, setCustomModal, groqKey)
   const pub = usePublisher(setCustomModal)
   const watermark = useWatermark(setCustomModal, session, t)
+  const appUpdate = useAppUpdate()
 
   useEffect(() => {
     tauriApi.invoke('get-platform').then((result: any) => result && setPlatform(result)).catch(() => {})
@@ -179,41 +182,50 @@ export default function App() {
     setMobileNavOpen(false)
   }
 
-  const handleCheckUpdate = async (isManual = false) => {
+  const signOut = () => {
+    accountService.clearSession()
+    setSession(null)
+    setActiveTab('home')
+  }
+
+  const openUpdate = async (url: string) => {
+    setReleaseOpenError(false)
     try {
-      const result: any = await tauriApi.invoke('check_for_updates')
-      if (result?.hasUpdate) {
-        setCustomModal({
-          show: true,
-          title: t('updateAvailable', { version: result.latestVersion }),
-          message: `${result.releaseNotes || ''}\n\n${t('updateConfirm')}`,
-          onConfirm: async () => {
-            try {
-              await tauriApi.invoke('open_external_url', { url: result.releaseUrl || 'https://github.com/trancaodai1651/creator-hub-app/releases/latest' })
-            } catch (error: any) {
-              setCustomModal({ show: true, title: t('updateError'), message: String(error) })
-            }
-          }
-        })
-      } else if (isManual) {
-        setCustomModal({ show: true, title: t('updateLatestTitle'), message: t('updateLatestMessage') })
-      }
-    } catch (error: any) {
-      if (isManual) setCustomModal({ show: true, title: t('updateCheckFailed'), message: String(error) })
+      await tauriApi.invoke('open-external-url', { url })
+    } catch {
+      setReleaseOpenError(true)
     }
   }
 
-  useEffect(() => {
-    if (isFirstRun) return
-    const timer = window.setTimeout(() => { void handleCheckUpdate(false) }, 2200)
-    return () => window.clearTimeout(timer)
-  }, [isFirstRun])
+  const handleCheckUpdate = async () => {
+    try {
+      const result = await appUpdate.check(true)
+      if (!result.hasUpdate) {
+        setCustomModal({ show: true, title: t('updateLatestTitle'), message: t(result.latestVersion ? 'updateLatestMessage' : 'updateNoRelease') })
+      }
+    } catch (error) {
+      setCustomModal({ show: true, title: t('updateCheckFailed'), message: String(error) })
+    }
+  }
 
   const colors = isDark ? DARK_THEME : LIGHT_THEME
   const visibleTabs = SIDEBAR_TABS.filter(tab => tab.id !== 'home')
   const navigationTabs = session?.role === 'admin' ? [...visibleTabs, { id: 'admin', nameKey: 'adminConsole', descKey: 'adminConsoleDesc', icon: '🛡️', isWip: false }] : visibleTabs
   const requiredPermission: Partial<Record<string, HubPermission>> = { downloader: 'download', joiner: 'joiner', highlight: 'joiner', tts: 'tts' }
   const canAccessTab = (tabId: string) => !requiredPermission[tabId] || hasPermission(session, requiredPermission[tabId]!)
+  const update = appUpdate.update
+  const updateNotice = update && (
+    <aside className={`flex shrink-0 flex-wrap items-center justify-between gap-2 border-b px-4 py-2 text-sm ${colors.c_bgPanel} ${colors.c_borderT}`}>
+      <div role="status">
+        <p className="font-semibold text-red-500">{t('updateAvailable', { version: update.version })}</p>
+        {releaseOpenError && <p className={colors.c_textSub}>{t('updateOpenFailed')}</p>}
+      </div>
+      <div className="flex gap-2">
+        <button type="button" className="rounded-lg bg-red-600 px-3 py-1.5 font-semibold text-white" onClick={() => void openUpdate(update.url)}>{t('updateOpenRelease')}</button>
+        <button type="button" className="rounded-lg border border-current/20 px-3 py-1.5" onClick={() => { setReleaseOpenError(false); appUpdate.dismiss(update.version) }}>{t('updateLater')}</button>
+      </div>
+    </aside>
+  )
 
   const renderTab = () => {
     if (activeTab === 'joiner') return <JoinerTab joiner={joiner} isDark={isDark} canUseShortVersion={hasPermission(session, 'short_export')} />
@@ -228,13 +240,18 @@ export default function App() {
     if (activeTab === 'cleaner') return <CleanerTab clean={clean} t={t} colors={colors} isDark={isDark} />
     if (activeTab === 'chatbot') return <ChatbotTab chat={chat} t={t} colors={colors} isDark={isDark} />
     if (activeTab === 'publisher') return <PublisherTab publisher={pub} t={t} colors={colors} isDark={isDark} />
-    if (activeTab === 'admin' && session?.role === 'admin') return <AdminTab session={session} isDark={isDark} t={t} />
+    if (activeTab === 'admin' && session?.role === 'admin') return <AdminTab session={session} isDark={isDark} t={t} onReauthenticate={signOut} />
     if (activeTab === 'guide') return <GuideTab t={t} colors={colors} isDark={isDark} />
-    if (activeTab === 'settings') return <SettingsTab cfg={{ language, setLanguage, themeSetting, setThemeSetting, fontSize, setFontSize, groqKey, setGroqKey, geminiKey, setGeminiKey, youtubeClientId, setYoutubeClientId, youtubeClientSecret, setYoutubeClientSecret }} t={t} colors={colors} isDark={isDark} onCheckUpdate={() => handleCheckUpdate(true)} />
+    if (activeTab === 'settings') return <SettingsTab cfg={{ language, setLanguage, themeSetting, setThemeSetting, fontSize, setFontSize, groqKey, setGroqKey, geminiKey, setGeminiKey, youtubeClientId, setYoutubeClientId, youtubeClientSecret, setYoutubeClientSecret }} t={t} colors={colors} isDark={isDark} onCheckUpdate={handleCheckUpdate} />
     return null
   }
 
-  if (!session) return <AuthScreen isDark={isDark} onThemeToggle={() => setThemeSetting(value => value === 'dark' ? 'light' : 'dark')} onAuthenticated={setSession} />
+  if (!session) return (
+    <>
+      <AuthScreen isDark={isDark} t={t} onThemeToggle={() => setThemeSetting(value => value === 'dark' ? 'light' : 'dark')} onAuthenticated={setSession} />
+      {updateNotice && <div className="fixed inset-x-0 bottom-0 z-50">{updateNotice}</div>}
+    </>
+  )
 
   return (
     <div className={`creator-app bankdash-shell flex h-screen min-h-0 flex-col overflow-hidden transition-colors duration-500 ${colors.c_bgMain}`}>
@@ -251,16 +268,17 @@ export default function App() {
           <button onClick={() => handleTabChange('home')} className="app-brand min-w-0 text-left" style={{ WebkitAppRegion: 'no-drag' } as any}>
             <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-red-500 to-orange-500 text-sm font-black text-white shadow-md">▶</span>
             <span className="truncate text-sm font-black tracking-wider uppercase">CREATOR HUB</span>
-            <span className="app-version hidden sm:inline">v2.0 Beta</span>
+            {appUpdate.version && <span className="app-version hidden sm:inline">v{appUpdate.version}</span>}
           </button>
         </div>
 
         <div className="titlebar-actions" style={{ WebkitAppRegion: 'no-drag' } as any}>
           <span className={`hidden max-w-[180px] truncate text-[10px] font-bold uppercase tracking-widest md:inline ${colors.c_textSub}`}>{session.displayName} · {session.role === 'admin' ? 'QUẢN TRỊ' : 'NGƯỜI DÙNG'}</span>
-          <button onClick={() => { accountService.clearSession(); setSession(null); setActiveTab('home') }} className="glass-button glass-hover rounded-xl border px-3 py-2 text-xs font-bold">Thoát</button>
+          <button onClick={signOut} className="glass-button glass-hover rounded-xl border px-3 py-2 text-xs font-bold">Thoát</button>
           <button onClick={() => handleTabChange('settings')} className="glass-button glass-hover flex items-center gap-2 rounded-xl border px-3 py-2 text-xs font-bold sm:px-4 sm:text-sm"><span>⚙</span><span className="hidden sm:inline">{t('settings')}</span></button>
         </div>
       </header>
+      {updateNotice}
 
       <div className="bankdash-body flex min-h-0 flex-1 gap-3 overflow-hidden bg-transparent p-3 sm:gap-4 sm:p-4">
         <aside className={`glass-panel bankdash-sidebar hidden w-[250px] shrink-0 flex-col rounded-2xl border p-3 md:flex xl:w-[270px] ${colors.c_borderT}`}>

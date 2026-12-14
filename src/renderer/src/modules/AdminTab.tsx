@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react'
-import { accountService, FULL_USER_ACCESS_CODE, isBuiltInAccessCode } from '../utils/accountService'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { accountService, HubRequestError } from '../utils/accountService'
 import type { AccessCodeRecord, ActivityRecord, HubPermission, HubSession } from '../types/auth'
 
 const permissionLabels: Record<HubPermission, string> = {
@@ -16,6 +16,7 @@ interface AdminTabProps {
   session: HubSession
   isDark: boolean
   t: (key: string) => string
+  onReauthenticate: () => void
 }
 
 const toDateTimeInput = (value?: string) => {
@@ -25,7 +26,7 @@ const toDateTimeInput = (value?: string) => {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`
 }
 
-export const AdminTab: React.FC<AdminTabProps> = ({ session, isDark, t }) => {
+export const AdminTab: React.FC<AdminTabProps> = ({ session, isDark, t, onReauthenticate }) => {
   const [codes, setCodes] = useState<AccessCodeRecord[]>([])
   const [activity, setActivity] = useState<ActivityRecord[]>([])
   const [code, setCode] = useState('')
@@ -40,14 +41,34 @@ export const AdminTab: React.FC<AdminTabProps> = ({ session, isDark, t }) => {
   const [view, setView] = useState<'overview' | 'codes' | 'activity'>('overview')
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
+  const [loading, setLoading] = useState(false)
+  const [loadError, setLoadError] = useState<'adminLoadError' | 'adminSessionExpired' | null>(null)
+  const loadSequence = useRef(0)
 
-  const load = async () => {
-    const [nextCodes, nextActivity] = await Promise.all([accountService.listAccessCodes(session), accountService.listActivity(session)])
-    setCodes(nextCodes)
-    setActivity(nextActivity)
-  }
+  const load = useCallback(async () => {
+    const sequence = ++loadSequence.current
+    setLoading(true)
+    setLoadError(null)
+    const [nextCodes, nextActivity] = await Promise.allSettled([
+      accountService.listAccessCodes(session),
+      accountService.listActivity(session)
+    ])
+    if (sequence !== loadSequence.current) return
 
-  useEffect(() => { void load().catch(error => setMessage(error.message)) }, [session.token])
+    if (nextCodes.status === 'fulfilled') setCodes(nextCodes.value)
+    if (nextActivity.status === 'fulfilled') setActivity(nextActivity.value)
+    const errors = [nextCodes, nextActivity].filter(result => result.status === 'rejected')
+    if (errors.length) {
+      const expired = errors.some(result => result.reason instanceof HubRequestError && result.reason.status === 401)
+      setLoadError(expired ? 'adminSessionExpired' : 'adminLoadError')
+    }
+    setLoading(false)
+  }, [session])
+
+  useEffect(() => {
+    void load()
+    return () => { loadSequence.current++ }
+  }, [load])
 
   const activeCodes = useMemo(() => codes.filter(item => !item.revokedAt && (!item.expiresAt || new Date(item.expiresAt) > new Date())).length, [codes])
   const totalUses = useMemo(() => codes.reduce((total, item) => total + item.useCount, 0), [codes])
@@ -95,6 +116,7 @@ export const AdminTab: React.FC<AdminTabProps> = ({ session, isDark, t }) => {
 
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault()
+    if (loading || busy) return
     setBusy(true)
     setMessage('')
     try {
@@ -113,6 +135,7 @@ export const AdminTab: React.FC<AdminTabProps> = ({ session, isDark, t }) => {
   }
 
   const revoke = async (record: AccessCodeRecord) => {
+    if (loading || busy) return
     setBusy(true)
     try {
       await accountService.revokeAccessCode(session, record.id)
@@ -127,9 +150,6 @@ export const AdminTab: React.FC<AdminTabProps> = ({ session, isDark, t }) => {
   }
 
   const editorIsActive = Boolean(editingId)
-  const editorCode = (editorIsActive ? editCode : code).trim().toUpperCase()
-  const canGrantTts = editorCode === FULL_USER_ACCESS_CODE
-
   return (
     <div className="flex h-full min-h-0 flex-col gap-4 overflow-hidden p-4 sm:p-6">
       <header className="flex shrink-0 flex-wrap items-center justify-between gap-3">
@@ -138,8 +158,12 @@ export const AdminTab: React.FC<AdminTabProps> = ({ session, isDark, t }) => {
           <h2 className="mt-1 text-2xl font-semibold">Quản trị ứng dụng</h2>
           <p className="mt-1 text-xs opacity-50">Theo dõi người dùng, quyền truy cập và hoạt động trong ứng dụng.</p>
         </div>
-        <button type="button" onClick={() => void load().catch(error => setMessage(error.message))} className="shrink-0 rounded-full border border-current/10 px-4 py-2 text-xs font-medium transition hover:bg-black/5 dark:hover:bg-white/10">Làm mới</button>
+        <button type="button" disabled={loading || busy} onClick={() => void load()} className="shrink-0 rounded-full border border-current/10 px-4 py-2 text-xs font-medium transition hover:bg-black/5 disabled:opacity-50 dark:hover:bg-white/10">{t(loading ? 'adminLoading' : 'adminRefresh')}</button>
       </header>
+      {loadError && <div role="status" className="flex shrink-0 flex-wrap items-center gap-3 rounded-xl border border-red-500/30 px-3 py-2 text-sm">
+        <span>{t(loadError)}</span>
+        {loadError === 'adminSessionExpired' && <button type="button" className="font-semibold text-red-500 underline" onClick={onReauthenticate}>{t('adminSignInAgain')}</button>}
+      </div>}
 
       <div className="flex shrink-0 gap-2 overflow-x-auto border-b border-current/10 pb-2">
         {(['overview', 'codes', 'activity'] as const).map(item => (
@@ -186,7 +210,7 @@ export const AdminTab: React.FC<AdminTabProps> = ({ session, isDark, t }) => {
                 </label>
               )}
 
-              <div className="mt-5"><p className="text-xs font-medium">Quyền sử dụng</p><div className="mt-2 grid gap-2">{userPermissions.map(permission => <label key={permission} className={`flex min-w-0 items-center gap-2 text-xs ${permission === 'tts' && !canGrantTts ? 'cursor-not-allowed opacity-35' : 'opacity-75'}`}><input type="checkbox" checked={(editorIsActive ? editPermissions : permissions).includes(permission)} disabled={permission === 'tts' && !canGrantTts} onChange={() => togglePermission(permission, editorIsActive)} />{permissionLabels[permission]}</label>)}</div><p className="mt-2 text-[10px] opacity-50">{t('adminFullCodeHint')}</p></div>
+              <div className="mt-5"><p className="text-xs font-medium">Quyền sử dụng</p><div className="mt-2 grid gap-2">{userPermissions.map(permission => <label key={permission} className={`flex min-w-0 items-center gap-2 text-xs opacity-75`}><input type="checkbox" checked={(editorIsActive ? editPermissions : permissions).includes(permission)} onChange={() => togglePermission(permission, editorIsActive)} />{permissionLabels[permission]}</label>)}</div></div>
               <button type="submit" disabled={busy} className="mt-6 w-full whitespace-nowrap rounded-2xl bg-red-500 px-4 py-3 text-xs font-semibold text-white transition hover:bg-red-600 disabled:cursor-wait disabled:opacity-50">{busy ? 'Đang lưu...' : editorIsActive ? 'LƯU THAY ĐỔI' : 'TẠO MÃ MỚI'}</button>
             </form>
 
@@ -195,7 +219,7 @@ export const AdminTab: React.FC<AdminTabProps> = ({ session, isDark, t }) => {
                 <div key={record.id} className={`min-w-0 rounded-3xl border p-4 ${record.revokedAt ? 'opacity-45' : ''} ${editingId === record.id ? 'border-blue-500/50 ring-1 ring-blue-500/20' : ''} ${isDark ? 'border-white/10 bg-white/5' : 'border-zinc-200 bg-white/70'}`}>
                   <div className="flex min-w-0 items-start justify-between gap-3">
                     <div className="min-w-0 flex-1"><p className="break-all font-mono text-lg font-semibold tracking-widest text-blue-500">{record.code}</p><p className="mt-1 truncate text-xs opacity-55">{record.label} · {record.useCount} lượt dùng</p></div>
-                    {!record.revokedAt && <div className="flex shrink-0 flex-wrap justify-end gap-2">{isBuiltInAccessCode(record) ? <span className="rounded-full bg-emerald-500/10 px-3 py-1.5 text-[11px] font-medium text-emerald-600">Tích hợp · {record.permissions.includes('tts') || record.code === FULL_USER_ACCESS_CODE ? 'đầy đủ quyền' : 'không có Giọng đọc AI'}</span> : <><button type="button" title="Chỉnh sửa mã" onClick={() => startEdit(record)} className="rounded-full border border-blue-500/20 px-3 py-1.5 text-[11px] font-medium text-blue-500 hover:bg-blue-500/10">Sửa</button><button type="button" disabled={busy} onClick={() => void revoke(record)} className="rounded-full border border-red-500/20 px-3 py-1.5 text-[11px] font-medium text-red-500 hover:bg-red-500/10">Thu hồi</button></>}</div>}
+                    {!record.revokedAt && <div className="flex shrink-0 flex-wrap justify-end gap-2"><button type="button" title="Chỉnh sửa mã" onClick={() => startEdit(record)} className="rounded-full border border-blue-500/20 px-3 py-1.5 text-[11px] font-medium text-blue-500 hover:bg-blue-500/10">Sửa</button><button type="button" disabled={busy} onClick={() => void revoke(record)} className="rounded-full border border-red-500/20 px-3 py-1.5 text-[11px] font-medium text-red-500 hover:bg-red-500/10">Thu hồi</button></div>}
                   </div>
                   <div className="mt-3 flex min-w-0 flex-wrap gap-1.5">{record.permissions.map(permission => <span key={permission} className="rounded-full bg-blue-500/10 px-2 py-1 text-[10px] text-blue-500">{permissionLabels[permission]}</span>)}</div>
                   <p className="mt-3 break-words text-[10px] opacity-40">Tạo: {new Date(record.createdAt).toLocaleString()} {record.expiresAt ? `· Hết hạn: ${new Date(record.expiresAt).toLocaleString()}` : '· Không hết hạn'}</p>
