@@ -67,7 +67,7 @@ pub(super) fn collection_url(value: &str, whole_channel: bool) -> Option<String>
     Some(format!("https://www.youtube.com{path}"))
 }
 
-fn video_id(value: &str) -> Option<String> {
+pub(super) fn video_id(value: &str) -> Option<String> {
     let id = if let Some(url) = parse_http(value) {
         if !youtube_host(&url) {
             return None;
@@ -292,7 +292,10 @@ impl CollectionEntries {
             })
             .unwrap_or(&thumbnail_fallback);
         self.entries.push(json!({
-            "title": if title.is_empty() { &url } else { title },
+            // In flat YouTube listings, title may be machine translated or
+            // stale. Do not expose it as the downloadable original title.
+            "title": if youtube_entry || is_youtube(&url) || title.is_empty() { &url } else { title },
+            "titleResolved": !(youtube_entry || is_youtube(&url)),
             "url": url,
             "thumbnail": thumbnail,
             "videoKind": kind,
@@ -479,5 +482,18 @@ mod tests {
         assert_eq!(result.entries.len(), 1);
         assert_eq!(result.duplicates, 2);
         assert_eq!(result.entries[0]["videoKind"], "shorts");
+    }
+
+    #[test]
+    fn youtube_flat_titles_are_provisional_and_never_returned_as_original() {
+        let mut result = CollectionEntries::default();
+        result.collect(&json!({"entries":[
+            {"url":"https://youtube.com/watch?v=abcdefghijk","title":"Auto translated English title"}
+        ]}), true);
+        assert_eq!(
+            result.entries[0]["title"],
+            "https://www.youtube.com/watch?v=abcdefghijk"
+        );
+        assert_eq!(result.entries[0]["titleResolved"], false);
     }
 }

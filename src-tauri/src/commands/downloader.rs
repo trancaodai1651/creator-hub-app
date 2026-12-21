@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 
 use super::yt_dlp;
 mod collection;
+mod title_metadata;
 use collection::{collection_url, CollectionEntries};
 use std::collections::HashSet;
 
@@ -120,6 +121,7 @@ fn build_download_args(
         "--no-warnings".to_string(),
         "--no-update".to_string(),
         "--ignore-config".to_string(),
+        "--encoding".to_string(), "utf-8".to_string(),
         "--no-playlist".to_string(),
         "--socket-timeout".to_string(), "15".to_string(),
         "--retries".to_string(), "5".to_string(),
@@ -127,20 +129,30 @@ fn build_download_args(
         "--file-access-retries".to_string(), "3".to_string(),
         "--windows-filenames".to_string(),
     ];
+    if is_youtube_url(url) {
+        // Full per-video metadata supplies the original title independently
+        // of the translated flat-playlist preview and temporary filename.
+        args.push("--write-info-json".to_string());
+    }
     add_youtube_runtime_args(&mut args, url, deno_exe, embedded_fallback);
     args.extend(["--".to_string(), url.to_string()]);
     args
 }
 
 fn discovery_args(resource_dir: &Path, target: &str) -> Vec<String> {
-    let mut args = [
-        "--dump-single-json", "--flat-playlist", "--no-warnings", "--no-update",
+    let single_youtube = is_youtube_url(target) && collection_url(target, false).is_none() && collection::video_id(target).is_some();
+    let mut args: Vec<String> = [
+        "--dump-single-json", if single_youtube { "--no-flat-playlist" } else { "--flat-playlist" }, "--no-warnings", "--no-update",
+        "--encoding", "utf-8",
         "--ignore-config", "--socket-timeout", "12", "--retries", "2",
         "--extractor-retries", "2",
     ]
     .into_iter()
     .map(str::to_owned)
     .collect();
+    if single_youtube {
+        args.push("--no-playlist".to_string());
+    }
     let deno = resource_dir.join("resources").join("deno.exe");
     let youtube_target = if target.starts_with("ytsearch") { "https://www.youtube.com" } else { target };
     add_youtube_runtime_args(&mut args, youtube_target, &deno, false);
@@ -170,6 +182,43 @@ async fn discover(app: &AppHandle, target: &str) -> Result<Value, String> {
     }
     serde_json::from_slice(&output.stdout)
         .map_err(|error| format!("Invalid video metadata from yt-dlp: {error}"))
+}
+
+async fn resolve_title_batch(app: &AppHandle, video_ids: &[String]) -> Result<Vec<Value>, String> {
+    if video_ids.is_empty() { return Ok(Vec::new()); }
+    if video_ids.len() > title_metadata::MAX_TITLE_BATCH
+        || video_ids.iter().any(|id| !title_metadata::valid_video_id(id)) {
+        return Err("Invalid YouTube video ID batch.".to_string());
+    }
+    let resource_dir = app.path().resource_dir().map_err(|error| error.to_string())?;
+    // Never set youtube:lang: that option explicitly asks for translation.
+    // Flat listing metadata is NOT used here. Keep all Unicode in JSON.
+    let mut args: Vec<String> = [
+        "--dump-json", "--skip-download", "--no-flat-playlist", "--no-playlist",
+        "--ignore-errors", "--ignore-no-formats-error", "--no-warnings", "--no-update",
+        "--ignore-config", "--encoding", "utf-8", "--socket-timeout", "12",
+        "--retries", "1", "--extractor-retries", "1", "--sleep-requests", "0.3"
+    ].into_iter().map(str::to_owned).collect();
+    let deno = resource_dir.join("resources").join("deno.exe");
+    add_youtube_runtime_args(&mut args, "https://www.youtube.com", &deno, false);
+    args.push("--".to_string());
+    args.extend(video_ids.iter().map(|id| format!("https://www.youtube.com/watch?v={id}")));
+    let output = yt_dlp::command(app)?.args(args).output().await.map_err(|error| error.to_string())?;
+    // A failed video must not discard the successful titles in the same batch.
+    Ok(title_metadata::read_title_results(&output.stdout, video_ids))
+}
+
+fn read_download_original_title(temp_dir: &Path, url: &str) -> Option<String> {
+    let info = serde_json::from_slice::<Value>(&fs::read(temp_dir.join("source.info.json")).ok()?).ok()?;
+    if let Some(id) = collection::video_id(url) {
+        if info["id"].as_str() != Some(id.as_str()) { return None; }
+    }
+    title_metadata::original_title(&info).map(str::to_owned)
+}
+
+#[tauri::command]
+pub async fn resolve_youtube_titles(app: AppHandle, video_ids: Vec<String>) -> Result<Value, String> {
+    Ok(json!({"titles": resolve_title_batch(&app, &video_ids).await?}))
 }
 
 #[tauri::command]
@@ -224,7 +273,8 @@ pub async fn get_video_info(app: AppHandle, url: String) -> Result<Value, String
         "success": true,
         "isPlaylist": false,
         "videoKind": if is_youtube_url(target) { collection::single_video_kind(&metadata, target) } else { "unknown" },
-        "title": metadata["title"].as_str().unwrap_or("Unknown Video"),
+        "title": title_metadata::original_title(&metadata).unwrap_or(target),
+        "titleResolved": title_metadata::original_title(&metadata).is_some(),
         "thumbnail": metadata["thumbnail"].as_str().unwrap_or_default(),
         "availableResolutions": available_res
     }))
@@ -241,6 +291,7 @@ pub async fn download_video(
     start_time: String,
     end_time: String,
     use_gpu: Option<bool>, 
+    verified_title: Option<String>,
 ) -> Result<Value, String> {
     let resource_dir = app.path().resource_dir().map_err(|e| e.to_string())?;
     let ffmpeg_exe = resource_dir.join("resources").join(if cfg!(target_os = "windows") { "ffmpeg.exe" } else { "ffmpeg" });
@@ -256,7 +307,10 @@ pub async fn download_video(
     let temp_dir = final_save_dir_buf.join(format!("temp_dl_{}_{}", id, timestamp));
     if !temp_dir.exists() { fs::create_dir_all(&temp_dir).map_err(|e| e.to_string())?; }
 
-    let output_template = temp_dir.join("%(title)s.%(ext)s").to_string_lossy().to_string();
+    let youtube = is_youtube_url(&url);
+    let mut resolved_title = if youtube { verified_title.filter(|title| !title.trim().is_empty()) } else { None };
+    // Do not derive the final YouTube title from a sanitized filename.
+    let output_template = temp_dir.join(if youtube { "source.%(ext)s" } else { "%(title)s.%(ext)s" }).to_string_lossy().to_string();
     let mut format_filter = "bv*+ba/b".to_string();
 
     if is_light {
@@ -308,7 +362,11 @@ pub async fn download_video(
                                     let factor = if is_light { 0.9 } else { 0.7 };
                                     let display_percent = (percent_val * factor) as u32;
                                     let msg_key = if is_light { "dl_msg_downloading_light" } else { "dl_msg_downloading_hq" };
-                                    let _ = app_clone.emit("download-progress", json!({ "id": id, "percent": display_percent, "msgKey": msg_key }));
+                                    let new_title = if youtube && resolved_title.is_none() {
+                                        resolved_title = read_download_original_title(&temp_dir, &url);
+                                        resolved_title.as_deref()
+                                    } else { None };
+                                    let _ = app_clone.emit("download-progress", json!({ "id": id, "percent": display_percent, "msgKey": msg_key, "title": new_title }));
                                 }
                             }
                         }
@@ -356,15 +414,25 @@ pub async fn download_video(
     for entry in entries.flatten() {
         let path = entry.path();
         let ext = path.extension().unwrap_or_default().to_string_lossy();
-        if path.is_file() && ext != "part" && ext != "ytdl" {
+        if path.is_file() && ext != "part" && ext != "ytdl" && ext != "json" {
             downloaded_file = Some(path);
             break;
         }
     }
 
     let downloaded_file_path = downloaded_file.ok_or_else(|| format!("yt-dlp finished without a video file: {}", sidecar_output_error(last_output.as_bytes(), "no output file")))?;
-    let file_stem = downloaded_file_path.file_stem().unwrap_or_default().to_string_lossy().to_string();
-    let final_file_name = if is_light { format!("{}.mp4", file_stem) } else { format!("{}_premiere.mp4", file_stem) };
+    // If the queue already resolved the title, keep it consistent with the
+    // filename. Otherwise use the full metadata from this download.
+    if youtube && resolved_title.is_none() {
+        resolved_title = read_download_original_title(&temp_dir, &url);
+    }
+    let fallback = collection::video_id(&url).map(|id| format!("YouTube {id}")).unwrap_or_else(|| "YouTube video".to_string());
+    let file_stem = if youtube {
+        title_metadata::safe_title_stem(resolved_title.as_deref().unwrap_or(&fallback), &fallback)
+    } else {
+        downloaded_file_path.file_stem().unwrap_or_default().to_string_lossy().to_string()
+    };
+    let final_file_name = if is_light || youtube { format!("{}.mp4", file_stem) } else { format!("{}_premiere.mp4", file_stem) };
     let final_file_path = get_unique_file_path(&final_save_dir_buf, &final_file_name);
 
     let need_cut = !start_time.trim().is_empty() && !end_time.trim().is_empty();
@@ -376,7 +444,7 @@ pub async fn download_video(
             .map_err(|error| format!("could not save downloaded video: {}", error))?;
         let _ = fs::remove_dir_all(&temp_dir);
         let _ = app.emit("download-progress", json!({ "id": id, "percent": 100, "msgKey": "dl_msg_done" }));
-        return Ok(json!({ "success": true, "path": final_file_path.to_string_lossy().to_string() }));
+        return Ok(json!({ "success": true, "path": final_file_path.to_string_lossy().to_string(), "title": resolved_title }));
     }
 
     let gpu_enabled = use_gpu.unwrap_or(true);
@@ -441,17 +509,17 @@ pub async fn download_video(
     let _ = fs::remove_dir_all(&temp_dir);
     let _ = app.emit("download-progress", json!({ "id": id, "percent": 100, "msgKey": "dl_msg_done" }));
     
-    Ok(json!({ "success": true, "path": final_file_path.to_string_lossy().to_string() }))
+    Ok(json!({ "success": true, "path": final_file_path.to_string_lossy().to_string(), "title": resolved_title }))
 }
 
 #[tauri::command]
 pub async fn search_video(app: AppHandle, keyword: String, limit: u32) -> Result<Value, String> {
-    let search_str = format!("ytsearch{}:{}", limit, keyword);
+    let search_str = format!("ytsearch{}:{}", limit.clamp(1, 50), keyword);
     let metadata = discover(&app, &search_str).await?;
-    
+
     if let Some(entries) = metadata["entries"].as_array() {
-        let results: Vec<Value> = entries.iter().map(|e| {
-            let id = e["id"].as_str().unwrap_or_default();
+        let mut results: Vec<Value> = entries.iter().filter_map(|e| {
+            let id = e["id"].as_str().filter(|id| title_metadata::valid_video_id(id))?;
             let duration_string = match e["duration_string"].as_str() {
                 Some(ds) => ds.to_string(),
                 None => match e["duration"].as_f64() {
@@ -463,17 +531,32 @@ pub async fn search_video(app: AppHandle, keyword: String, limit: u32) -> Result
                 }
             };
 
-            json!({
+            Some(json!({
                 "id": id,
-                "title": e["title"].as_str().unwrap_or("Mất kết nối tiêu đề"),
-                "url": e["url"].as_str().or(e["webpage_url"].as_str()).unwrap_or(&format!("https://www.youtube.com/watch?v={}", id)),
+                "title": format!("https://www.youtube.com/watch?v={id}"),
+                "titleResolved": false,
+                "url": format!("https://www.youtube.com/watch?v={id}"),
                 "thumbnail": e["thumbnail"].as_str().unwrap_or(&format!("https://i.ytimg.com/vi/{}/hqdefault.jpg", id)),
                 "duration": duration_string,
                 "channel": e["uploader"].as_str().or(e["channel"].as_str()).unwrap_or("YouTube")
-            })
+            }))
         }).collect();
+        let ids: Vec<String> = results.iter().filter_map(|item| item["id"].as_str().map(str::to_owned)).collect();
+        for batch in ids.chunks(title_metadata::MAX_TITLE_BATCH) {
+            if let Ok(titles) = resolve_title_batch(&app, batch).await {
+                for original in titles {
+                    if let Some(item) = results.iter_mut().find(|item| item["id"] == original["id"]) {
+                        item["title"] = original["title"].clone();
+                        item["titleResolved"] = json!(true);
+                        if original["thumbnail"].as_str().is_some_and(|s| !s.is_empty()) {
+                            item["thumbnail"] = original["thumbnail"].clone();
+                        }
+                    }
+                }
+            }
+        }
         Ok(json!({ "success": true, "results": results }))
     } else {
-        Err("Không tìm thấy kết quả phù hợp.".to_string())
+        Err("Khong tim thay ket qua phu hop.".to_string())
     }
 }

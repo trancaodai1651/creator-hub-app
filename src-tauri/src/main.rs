@@ -73,6 +73,7 @@ fn main() {
             commands::tts::generate_omnivoice_voice,
             commands::downloader::search_video,
             commands::downloader::get_video_info,
+            commands::downloader::resolve_youtube_titles,
             commands::downloader::download_video,
             commands::downloader::open_video_native,
             commands::installer::search_apps,

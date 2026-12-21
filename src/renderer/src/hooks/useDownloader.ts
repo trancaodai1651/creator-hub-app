@@ -3,8 +3,8 @@ import { useState, useEffect, useRef } from 'react'
 import { tauriApi } from '../utils/tauriAdapter'
 import { accountService } from '../utils/accountService'
 import type { HubSession } from '../types/auth'
-import { canDownload, filterCollection, mergeImportedTasks, normalizeVideoKind } from './downloader/collectionQueue'
-import type { DownloadScope, VideoKind } from './downloader/collectionQueue'
+import { applyOriginalTitleResults, canDownload, filterCollection, mergeImportedTasks, normalizeVideoKind, pendingTitleIds, youtubeVideoId } from './downloader/collectionQueue'
+import type { DownloadScope, OriginalTitleResult, OriginalTitleStatus, VideoKind } from './downloader/collectionQueue'
 
 export interface DownloadTask {
   id: string; url: string; title: string; thumbnail: string;
@@ -19,6 +19,7 @@ export interface DownloadTask {
   errorMessage?: string;
   metadataFailed?: boolean;
   videoKind?: VideoKind;
+  titleStatus?: OriginalTitleStatus;
 }
 
 interface ImportSummary {
@@ -67,6 +68,7 @@ export function useDownloader(t: any, setCustomModal: any, session: HubSession |
   const [isProcessing, setIsProcessing] = useState(false)
   const [isStopping, setIsStopping] = useState(false)
   const [isImporting, setIsImporting] = useState(false)
+  const [isResolvingTitles, setIsResolvingTitles] = useState(false)
   const [importSummary, setImportSummary] = useState<ImportSummary | null>(null)
 
   const [searchInput, setSearchInput] = useState('');
@@ -78,6 +80,7 @@ export function useDownloader(t: any, setCustomModal: any, session: HubSession |
   const isRunningRef = useRef(false);
   const processingRef = useRef(false);
   const importingRef = useRef(false);
+  const titleResolverRef = useRef<Promise<void> | null>(null);
 
   // Keep snapshots synchronous even when metadata and progress events arrive
   // between renders. All mutations go through this function.
@@ -86,14 +89,48 @@ export function useDownloader(t: any, setCustomModal: any, session: HubSession |
     setQueueState(queueRef.current);
   };
 
+  // Resolve in bounded batches, not thousands of simultaneous requests.
+  // Downloads take priority: finish the current title batch, then use the
+  // full metadata from the actual video download for any remaining titles.
+  const resolveQueueTitles = () => {
+    if (processingRef.current || titleResolverRef.current || !pendingTitleIds(queueRef.current).length) return;
+    setIsResolvingTitles(true);
+    const resolve = async () => {
+      while (!processingRef.current) {
+        const ids = pendingTitleIds(queueRef.current);
+        if (!ids.length) break;
+        let titles: OriginalTitleResult[] = [];
+        try {
+          const result = await tauriApi.invoke<{ titles: OriginalTitleResult[] }>('resolve_youtube_titles', { videoIds: ids });
+          if (Array.isArray(result?.titles)) titles = result.titles;
+        } catch {
+          // Keep failed titles explicit; download can retry metadata later.
+        }
+        setQueue(prev => applyOriginalTitleResults(prev, ids, titles));
+      }
+    };
+    titleResolverRef.current = resolve().finally(() => {
+      titleResolverRef.current = null;
+      setIsResolvingTitles(false);
+    });
+  };
+
+  const retryOriginalTitle = (id: string) => {
+    if (processingRef.current) return;
+    setQueue(prev => prev.map(task => task.id === id && task.titleStatus === 'unavailable' && youtubeVideoId(task.url)
+      ? { ...task, titleStatus: 'pending', title: task.url } : task));
+    resolveQueueTitles();
+  };
+
   useEffect(() => {
     let disposed = false;
     let unlistenFn: (() => void) | undefined;
     const setupListener = async () => {
       try {
-        const unlisten = await tauriApi.on('download-progress', (data: { id: string, msgKey: string, percent: number }) => {
+        const unlisten = await tauriApi.on('download-progress', (data: { id: string, msgKey: string, percent: number, title?: string | null }) => {
           setQueue(prev => prev.map(task => task.id === data.id && task.status === 'downloading' ? {
-            ...task, percent: data.percent, msgKey: data.msgKey
+            ...task, percent: data.percent, msgKey: data.msgKey,
+            ...(typeof data.title === 'string' && data.title.trim() ? { title: data.title, titleStatus: 'resolved' as const } : {})
           } : task))
         })
         if (disposed) unlisten(); else unlistenFn = unlisten;
@@ -146,10 +183,10 @@ export function useDownloader(t: any, setCustomModal: any, session: HubSession |
     setImportSummary(null);
     const tempId = replaceId ?? crypto.randomUUID();
     void accountService.track(session, { feature: 'downloader', action: 'queue_add', link })
-    const makeTask = (id: string, url: string, title: string, thumbnail = '', availableResolutions = ['best'], videoKind?: VideoKind): DownloadTask => ({
+    const makeTask = (id: string, url: string, title: string, thumbnail = '', availableResolutions = ['best'], videoKind?: VideoKind, titleStatus?: OriginalTitleStatus): DownloadTask => ({
       id, url, title, thumbnail, status: 'idle', percent: 0, msgKey: 'dlStatusIdle',
       startMin: '', startSec: '', endMin: '', endSec: '',
-      availableResolutions, selectedResolution: 'best', platform: getPlatformData(url), isLight: fastMode, videoKind
+      availableResolutions, selectedResolution: 'best', platform: getPlatformData(url), isLight: fastMode, videoKind, titleStatus
     });
     const placeholder: DownloadTask = {
       ...makeTask(tempId, link, t('dlImportScanning')),
@@ -169,8 +206,14 @@ export function useDownloader(t: any, setCustomModal: any, session: HubSession |
         const isYouTube = info.isYouTubeCollection === true;
         const scope = isYouTube ? downloadScope : 'all';
         const selection = filterCollection(validEntries, scope);
-        const playlistTasks: DownloadTask[] = selection.entries.map((entry: any) =>
-          makeTask(crypto.randomUUID(), entry.url, entry.title || entry.url, entry.thumbnail || '', entry.availableResolutions || ['best'], isYouTube ? normalizeVideoKind(entry.videoKind) : undefined));
+        const playlistTasks: DownloadTask[] = selection.entries.map((entry: any) => {
+          const youtube = Boolean(youtubeVideoId(entry.url));
+          // Flat YouTube titles are never displayed as original, regardless
+          // of language or spelling. Resolve each selected video by ID.
+          return makeTask(crypto.randomUUID(), entry.url, youtube ? entry.url : (entry.title || entry.url),
+            entry.thumbnail || '', entry.availableResolutions || ['best'], isYouTube ? normalizeVideoKind(entry.videoKind) : undefined,
+            youtube ? 'pending' : undefined);
+        });
         const result = mergeImportedTasks(queueRef.current, tempId, playlistTasks);
         setQueue(result.queue);
         const summary = {
@@ -184,8 +227,12 @@ export function useDownloader(t: any, setCustomModal: any, session: HubSession |
         };
         setImportSummary(summary);
       } else {
+        const youtube = Boolean(youtubeVideoId(link));
         setQueue(prev => prev.map(task => task.id === tempId
-          ? { ...task, status: 'idle', msgKey: 'dlStatusIdle', title: info.title || link, thumbnail: info.thumbnail || '', availableResolutions: info.availableResolutions || ['best'], videoKind: task.platform.name === 'YouTube' ? normalizeVideoKind(info.videoKind) : undefined }
+          ? { ...task, status: 'idle', msgKey: 'dlStatusIdle', title: youtube && info.titleResolved !== true ? link : (info.title || link),
+              thumbnail: info.thumbnail || '', availableResolutions: info.availableResolutions || ['best'],
+              videoKind: task.platform.name === 'YouTube' ? normalizeVideoKind(info.videoKind) : undefined,
+              titleStatus: youtube ? (info.titleResolved === true ? 'resolved' : 'pending') : undefined }
           : task));
       }
     } catch (error) {
@@ -196,6 +243,7 @@ export function useDownloader(t: any, setCustomModal: any, session: HubSession |
     } finally {
       importingRef.current = false;
       setIsImporting(false);
+      resolveQueueTitles();
     }
   }
 
@@ -244,6 +292,8 @@ export function useDownloader(t: any, setCustomModal: any, session: HubSession |
     const failureMessages: string[] = [];
 
     try {
+      // Avoid overlapping the bounded title scan with the actual download.
+      await titleResolverRef.current;
       for (const taskId of taskIdsToRun) {
         if (!isRunningRef.current) break;
         const nextTask = queueRef.current.find(task => task.id === taskId);
@@ -260,12 +310,18 @@ export function useDownloader(t: any, setCustomModal: any, session: HubSession |
           const res: any = await tauriApi.invoke('download_video', {
             id: nextTask.id, url: nextTask.url, saveDir: downloadFolder,
             isLight: nextTask.isLight, resolution: nextTask.selectedResolution,
-            startTime: startString, endTime: endString, useGpu: true
+            startTime: startString, endTime: endString, useGpu: true,
+            verifiedTitle: nextTask.titleStatus === 'resolved' ? nextTask.title : null
           });
           if (!res?.success) throw new Error(res?.message || res?.error || 'Download failed');
           successCount++;
-          void accountService.track(session, { feature: 'downloader', action: 'download_success', resource: nextTask.title, link: nextTask.url, metadata: { path: res.path, resolution: nextTask.selectedResolution } })
-          setQueue(prev => prev.map(t => t.id === nextTask.id ? { ...t, status: 'success', percent: 100, msgKey: 'dlStatusSuccess', localPath: res.path } : t))
+          const originalTitle = typeof res.title === 'string' && res.title.trim() ? res.title : null;
+          void accountService.track(session, { feature: 'downloader', action: 'download_success', resource: originalTitle || nextTask.title, link: nextTask.url, metadata: { path: res.path, resolution: nextTask.selectedResolution } })
+          setQueue(prev => prev.map(t => t.id === nextTask.id ? {
+            ...t, status: 'success', percent: 100, msgKey: 'dlStatusSuccess', localPath: res.path,
+            title: originalTitle || t.title,
+            titleStatus: originalTitle ? 'resolved' : (t.titleStatus === 'pending' ? 'unavailable' : t.titleStatus)
+          } : t))
         } catch (err) {
           const errorMessage = getErrorMessage(err);
           failureMessages.push(`${nextTask.title}: ${errorMessage}`);
@@ -278,6 +334,7 @@ export function useDownloader(t: any, setCustomModal: any, session: HubSession |
       isRunningRef.current = false;
       setIsProcessing(false);
       setIsStopping(false);
+      resolveQueueTitles();
     }
 
     if (totalTasksRun > 0) {
@@ -307,7 +364,7 @@ export function useDownloader(t: any, setCustomModal: any, session: HubSession |
   return {
     queue, downloadFolder, setDownloadFolder, fastMode, toggleGlobalFastMode,
     downloadScope, setDownloadScope,
-    isProcessing, isStopping, isImporting, importSummary,
+    isProcessing, isStopping, isImporting, isResolvingTitles, importSummary, retryOriginalTitle,
     canStartBatch: !isImporting && !isProcessing && queue.some(canDownload),
     searchInput, setSearchInput, searchResults, isSearching, showSearchModal, setShowSearchModal,
     handlePlayVideo, handleCancelQueue, handleStartBatch, removeTask,

@@ -1,7 +1,7 @@
 /* eslint-disable */
 import React, { useState } from 'react'
 import { tauriApi } from '../utils/tauriAdapter'
-import { canDownload } from '../hooks/downloader/collectionQueue'
+import { canDownload, youtubeVideoId } from '../hooks/downloader/collectionQueue'
 import type { DownloadScope } from '../hooks/downloader/collectionQueue'
 
 interface DownloaderTabProps {
@@ -29,6 +29,13 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({ dl, t, colors }) =
   const currentPage = Math.min(queuePage, pageCount - 1);
   const visibleQueue = dl.queue.slice(currentPage * pageSize, (currentPage + 1) * pageSize);
   const pendingCount = dl.queue.filter(canDownload).length;
+  const pendingTitles = dl.queue.filter((task: any) => task.titleStatus === 'pending').length;
+  const unresolvedTitles = dl.queue.filter((task: any) => task.titleStatus === 'unavailable').length;
+  const displayTitle = (task: any) => task.titleStatus === 'pending'
+    ? `${t('dlOriginalTitlePending')} · ${youtubeVideoId(task.url) || task.url}`
+    : task.titleStatus === 'unavailable'
+      ? `${t('dlOriginalTitleUnavailable')} · ${youtubeVideoId(task.url) || task.url}`
+      : task.title;
   const importBusy = dl.isImporting || dl.isProcessing || dl.isSearching;
   const scopes: { value: DownloadScope; label: string }[] = [
     { value: 'all', label: 'dlScopeAll' },
@@ -148,6 +155,12 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({ dl, t, colors }) =
             {t('dlImportScanning')} {t('dlImportLargeHint')}
           </div>
         )}
+        {(pendingTitles > 0 || unresolvedTitles > 0) && (
+          <div role="status" className="px-3 py-2 rounded-xl bg-black/5 dark:bg-white/5 text-xs font-medium">
+            {t('dlOriginalTitleProgress', { pending: pendingTitles, unavailable: unresolvedTitles })}
+            {dl.isProcessing && pendingTitles > 0 && <span className="ml-2 opacity-70">{t('dlOriginalTitleDuringDownload')}</span>}
+          </div>
+        )}
         {dl.importSummary && (
           <div role="status" className={`px-3 py-2 rounded-xl border text-xs ${dl.importSummary.incomplete ? 'bg-amber-500/10 border-amber-500/30' : 'bg-emerald-500/10 border-emerald-500/20'}`}>
             <p className="font-bold truncate" title={dl.importSummary.name}>{dl.importSummary.name}</p>
@@ -230,7 +243,7 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({ dl, t, colors }) =
                     <div className="flex items-center gap-2 overflow-hidden flex-1 min-w-0">
                       <span className={`text-[8px] font-black uppercase px-1.5 py-0.5 rounded shadow-sm text-white ${task.platform?.bg.split(' ')[0].replace('/10', '')} shrink-0`}>{task.platform?.name || 'WEB'}</span>
                       {task.videoKind && <span className={`text-[9px] px-1.5 py-0.5 font-bold rounded shrink-0 ${task.videoKind === 'shorts' ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400' : 'bg-current/5 opacity-70'}`}>{t(kindLabel(task.videoKind))}</span>}
-                      <h4 className="text-[13px] font-black truncate opacity-90 drop-shadow-sm">{task.title}</h4>
+                      <h4 title={displayTitle(task)} className="text-[13px] min-w-0 font-black break-words line-clamp-2 opacity-90 drop-shadow-sm">{displayTitle(task)}</h4>
                     </div>
                     {!dl.isProcessing && task.status !== 'downloading' && (
                       <button onClick={() => dl.removeTask(task.id)} className="w-6 h-6 flex items-center justify-center rounded-full bg-black/5 dark:bg-white/10 hover:bg-red-500 hover:text-white transition-all text-[10px] opacity-0 group-hover:opacity-100 shrink-0 shadow-sm border border-transparent hover:border-red-600">✕</button>
@@ -302,6 +315,12 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({ dl, t, colors }) =
                       {t('dlRetryImport')}
                     </button>
                   )}
+                  {task.titleStatus === 'unavailable' && !task.metadataFailed && (
+                    <button type="button" disabled={dl.isProcessing} onClick={() => dl.retryOriginalTitle(task.id)}
+                      className="self-start text-xs font-semibold text-rose-500 hover:underline disabled:opacity-40">
+                      {t('dlRetryOriginalTitle')}
+                    </button>
+                  )}
                 </div>
               </div>
             ))
@@ -357,7 +376,7 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({ dl, t, colors }) =
                       <span className="absolute bottom-1.5 right-1.5 bg-black/80 text-white text-[10px] font-bold px-2 py-0.5 rounded-md shadow-sm">{res.duration}</span>
                     </div>
                     <div className="flex-1 flex flex-col justify-center min-w-0 pr-4">
-                      <div className="text-[14px] font-black drop-shadow-sm group-hover:text-zinc-500 transition-colors line-clamp-2">{res.title}</div>
+                       <div title={res.titleResolved === false ? res.url : res.title} className="text-[14px] font-black drop-shadow-sm group-hover:text-zinc-500 transition-colors line-clamp-2">{res.titleResolved === false ? `${t('dlOriginalTitleUnavailable')} · ${res.id}` : res.title}</div>
                       <div className={`text-[11px] font-bold mt-2 opacity-60 flex items-center gap-1.5`}><span className="w-2 h-2 rounded-full bg-current opacity-40"></span> {res.channel}</div>
                     </div>
                   </div>

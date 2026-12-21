@@ -47,6 +47,56 @@ export function videoKey(link: string): string {
   return link.trim()
 }
 
+export type OriginalTitleStatus = 'pending' | 'resolved' | 'unavailable'
+
+interface TitleTask {
+  url: string
+  title: string
+  thumbnail: string
+  titleStatus?: OriginalTitleStatus
+}
+
+export interface OriginalTitleResult {
+  id: string
+  title: string
+  thumbnail?: string
+}
+
+export function youtubeVideoId(url: string): string | null {
+  const key = videoKey(url)
+  const match = /^youtube:([A-Za-z0-9_-]{11})$/.exec(key)
+  return match?.[1] ?? null
+}
+
+export function pendingTitleIds(queue: TitleTask[], limit = 8): string[] {
+  const ids = new Set<string>()
+  for (const task of queue) {
+    if (task.titleStatus !== 'pending') continue
+    const id = youtubeVideoId(task.url)
+    if (id) ids.add(id)
+    if (ids.size >= limit) break
+  }
+  return [...ids]
+}
+
+/** Match full metadata by stable ID; removed or completed tasks stay untouched. */
+export function applyOriginalTitleResults<T extends TitleTask>(
+  queue: T[], requested: string[], results: OriginalTitleResult[]
+): T[] {
+  const pendingIds = new Set(requested)
+  const resolved = new Map(results
+    .filter(result => pendingIds.has(result.id) && typeof result.title === 'string' && result.title.trim())
+    .map(result => [result.id, result]))
+  return queue.map(task => {
+    const id = youtubeVideoId(task.url)
+    if (task.titleStatus !== 'pending' || !id || !pendingIds.has(id)) return task
+    const original = resolved.get(id)
+    return original
+      ? { ...task, title: original.title, titleStatus: 'resolved', thumbnail: original.thumbnail || task.thumbnail }
+      : { ...task, title: task.url, titleStatus: 'unavailable' }
+  })
+}
+
 export function canDownload(item: QueueItem): boolean {
   return !item.metadataFailed && (item.status === 'idle' || item.status === 'error')
 }

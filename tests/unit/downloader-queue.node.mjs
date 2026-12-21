@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  canDownload, filterCollection, mergeImportedTasks, videoKey
+  applyOriginalTitleResults, canDownload, filterCollection, mergeImportedTasks, pendingTitleIds, videoKey, youtubeVideoId
 } from '../../src/renderer/src/hooks/downloader/collectionQueue.ts'
 
 const item = (id, url, status = 'idle', metadataFailed = false) => ({ id, url, status, metadataFailed })
@@ -79,4 +79,39 @@ test('selecting Shorts without classified Shorts queues no videos', () => {
   const result = filterCollection([{ videoKind: 'regular' }, { videoKind: 'unknown' }], 'shorts')
   assert.equal(result.entries.length, 0)
   assert.equal(result.filtered, 2)
+})
+
+test('original title results match video IDs, preserve Unicode and never overwrite resolved titles', () => {
+  const queue = [
+    { ...item('a', video('abcdefghijk')), title: video('abcdefghijk'), thumbnail: '', titleStatus: 'pending' },
+    { ...item('b', 'https://youtube.com/shorts/ABCDEFGHIJK'), title: 'https://youtube.com/shorts/ABCDEFGHIJK', thumbnail: 'old', titleStatus: 'pending' },
+    { ...item('c', video('0123456789A')), title: 'Verified original', thumbnail: '', titleStatus: 'resolved' },
+    { ...item('d', video('12345678901')), title: 'Waiting', thumbnail: '', titleStatus: 'pending' }
+  ]
+  assert.deepEqual(pendingTitleIds(queue, 2), ['abcdefghijk', 'ABCDEFGHIJK'])
+  const resolved = applyOriginalTitleResults(queue, ['abcdefghijk', 'ABCDEFGHIJK', '0123456789A'], [
+    { id: 'abcdefghijk', title: 'NGỌN ĐÈN DẦU #177 | Tin đồn nuôi vong', thumbnail: 'new' },
+    { id: '0123456789A', title: 'Wrong title' },
+    { id: '12345678901', title: 'Unexpected result' }
+  ])
+  assert.equal(resolved[0].title, 'NGỌN ĐÈN DẦU #177 | Tin đồn nuôi vong')
+  assert.equal(resolved[0].titleStatus, 'resolved')
+  assert.equal(resolved[0].thumbnail, 'new')
+  assert.equal(resolved[1].titleStatus, 'unavailable')
+  assert.equal(resolved[1].title, queue[1].url)
+  assert.equal(resolved[2].title, 'Verified original')
+  assert.equal(resolved[3].title, 'Waiting')
+  assert.deepEqual(applyOriginalTitleResults([], ['abcdefghijk'], [{ id: 'abcdefghijk', title: 'Removed' }]), [])
+})
+
+test('title batches deduplicate watch and Shorts IDs and reject non-YouTube links', () => {
+  const queue = [
+    { url: video('abcdefghijk'), titleStatus: 'pending' },
+    { url: 'https://youtube.com/shorts/abcdefghijk', titleStatus: 'pending' },
+    { url: 'https://youtube.com.evil.example/watch?v=ABCDEFGHIJK', titleStatus: 'pending' },
+    { url: video('ABCDEFGHIJK'), titleStatus: 'pending' }
+  ].map(x => ({ ...x, title: x.url, thumbnail: '' }))
+  assert.deepEqual(pendingTitleIds(queue), ['abcdefghijk', 'ABCDEFGHIJK'])
+  assert.equal(youtubeVideoId('https://youtu.be/abcdefghijk'), 'abcdefghijk')
+  assert.equal(youtubeVideoId('https://youtube.com.evil.example/watch?v=abcdefghijk'), null)
 })

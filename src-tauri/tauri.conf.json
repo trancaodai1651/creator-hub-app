@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "Creator Hub",
-  "version": "2.0.10",
+  "version": "2.0.11",
   "identifier": "com.creatorhub.app",
   "build": {
     "frontendDist": "../src/renderer/dist",
@@ -27,7 +27,7 @@
         "enable": true,
         "scope": ["**"]
       },
-      "csp": "default-src 'self' 'unsafe-inline' 'unsafe-eval' data: asset: tauri: ipc: http://ipc.localhost; connect-src * asset: tauri: ipc: http://ipc.localhost; media-src 'self' asset: blob: data:; img-src 'self' asset: blob: data:;"
+      "csp": "default-src 'self' 'unsafe-inline' 'unsafe-eval' data: asset: tauri: ipc: http://ipc.localhost; connect-src * asset: tauri: ipc: http://ipc.localhost; media-src 'self' asset: blob: data:; img-src 'self' asset: blob: data: https://*.ytimg.com https://img.youtube.com;"
     }
   },
   "bundle": {
