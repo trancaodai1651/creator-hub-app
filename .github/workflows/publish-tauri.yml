@@ -3,6 +3,10 @@ name: Build and publish Creator Hub
 on:
   workflow_dispatch:
   push:
+    branches:
+      - main
+    paths:
+      - 'src-tauri/tauri.conf.json'
     tags:
       - 'v*'
 
@@ -18,13 +22,17 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.version.outputs.tag }}
+      release_needed: ${{ steps.version.outputs.release_needed }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 2
       - name: Verify release version
         id: version
         shell: bash
+        env:
+          BEFORE_SHA: ${{ github.event.before }}
         run: |
           set -euo pipefail
           version="$(node -p "require('./src-tauri/tauri.conf.json').version")"
@@ -40,10 +48,23 @@ jobs:
             exit 1
           fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          release_needed=true
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_TYPE" == branch && -n "$BEFORE_SHA" && ! "$BEFORE_SHA" =~ ^0+$ ]]; then
+            if ! git cat-file -e "$BEFORE_SHA:src-tauri/tauri.conf.json" 2>/dev/null; then
+              git fetch --no-tags --depth=1 origin "$BEFORE_SHA"
+            fi
+            previous_version="$(git show "$BEFORE_SHA:src-tauri/tauri.conf.json" | jq -r .version)"
+            if [[ "$previous_version" == "$version" ]]; then
+              release_needed=false
+              echo "Version unchanged; skipping release build."
+            fi
+          fi
+          echo "release_needed=$release_needed" >> "$GITHUB_OUTPUT"
 
   build:
     name: Build ${{ matrix.platform }}
     needs: prepare-release
+    if: needs.prepare-release.outputs.release_needed == 'true'
     runs-on: ${{ matrix.platform }}
     strategy:
       fail-fast: false
@@ -62,7 +83,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
 
       - uses: dtolnay/rust-toolchain@stable
@@ -74,6 +95,9 @@ jobs:
 
       - name: Check renderer types
         run: npx --no-install tsc --noEmit -p tsconfig.web.json
+
+      - name: Test downloader queue
+        run: node --experimental-strip-types --test tests/unit/downloader-queue.node.mjs
 
       - name: Prepare Windows yt-dlp
         if: matrix.platform == 'windows-latest'

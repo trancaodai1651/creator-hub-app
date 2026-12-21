@@ -1,6 +1,8 @@
 /* eslint-disable */
 import React, { useState } from 'react'
 import { tauriApi } from '../utils/tauriAdapter'
+import { canDownload } from '../hooks/downloader/collectionQueue'
+import type { DownloadScope } from '../hooks/downloader/collectionQueue'
 
 interface DownloaderTabProps {
   dl: any;
@@ -21,6 +23,19 @@ const SUPPORTED_PLATFORMS = [
 
 export const DownloaderTab: React.FC<DownloaderTabProps> = ({ dl, t, colors }) => {
   const [showGuide, setShowGuide] = useState(false);
+  const [queuePage, setQueuePage] = useState(0);
+  const pageSize = 50;
+  const pageCount = Math.max(1, Math.ceil(dl.queue.length / pageSize));
+  const currentPage = Math.min(queuePage, pageCount - 1);
+  const visibleQueue = dl.queue.slice(currentPage * pageSize, (currentPage + 1) * pageSize);
+  const pendingCount = dl.queue.filter(canDownload).length;
+  const importBusy = dl.isImporting || dl.isProcessing || dl.isSearching;
+  const scopes: { value: DownloadScope; label: string }[] = [
+    { value: 'all', label: 'dlScopeAll' },
+    { value: 'regular', label: 'dlScopeRegular' },
+    { value: 'shorts', label: 'dlScopeShorts' }
+  ];
+  const kindLabel = (kind: string) => kind === 'shorts' ? 'dlKindShorts' : kind === 'regular' ? 'dlKindRegular' : 'dlKindUnknown';
 
   const safeT = (key: string, fallback: string): string => {
     if (!key) return fallback;
@@ -70,15 +85,20 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({ dl, t, colors }) =
 
         <div className={`glass-panel flex flex-col xl:flex-row gap-3 p-3 rounded-2xl border transition-all ${colors.c_borderT}`}>
           
-          <div className="flex-1 flex items-center gap-3">
-          <button onClick={dl.handleAddFromClipboard} title={safeT('dlPasteTooltip', 'Dán link')} className="liquid-accent shrink-0 bg-gradient-to-br from-rose-500 to-red-600 hover:from-rose-400 hover:to-red-500 text-white w-12 h-12 rounded-xl flex items-center justify-center transition-all active:scale-95 shadow-md shadow-rose-500/20 border border-transparent">
+          <div className="flex-1 min-w-0 flex items-center gap-2">
+          <button disabled={importBusy} onClick={dl.handleAddFromClipboard} title={safeT('dlPasteTooltip', 'Dán link')} className="liquid-accent shrink-0 bg-gradient-to-br from-rose-500 to-red-600 hover:from-rose-400 hover:to-red-500 text-white w-12 h-12 rounded-xl flex items-center justify-center transition-all active:scale-95 shadow-md shadow-rose-500/20 border border-transparent">
               <svg className="w-5 h-5 drop-shadow-sm" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2.5"><path strokeLinecap="round" strokeLinejoin="round" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 012-2h2a2 2 0 012 2" /></svg>
             </button>
             
-            <div data-glass-hover className={`glass-input glass-hover flex-1 flex items-center h-12 rounded-xl px-4 border transition-all focus-within:ring-2 focus-within:ring-rose-500/20 focus-within:border-rose-500/50 ${colors.c_borderT}`}>
+            <div data-glass-hover className={`glass-input glass-hover flex-1 min-w-0 flex items-center h-12 rounded-xl px-4 border transition-all focus-within:ring-2 focus-within:ring-rose-500/20 focus-within:border-rose-500/50 ${colors.c_borderT}`}>
               <svg className="w-5 h-5 opacity-40 mr-3 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2.5"><path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" /></svg>
-              <input type="text" value={dl.searchInput} onChange={(e) => dl.setSearchInput(e.target.value)} onKeyDown={handleInputKeyDown} spellCheck={false} placeholder={safeT('dlInputPlaceholder', 'Dán link hoặc tìm kiếm...')} className="flex-1 bg-transparent text-[13px] font-bold focus:outline-none placeholder:opacity-40 h-full text-current" />
+              <input disabled={importBusy} type="text" value={dl.searchInput} onChange={(e) => dl.setSearchInput(e.target.value)} onKeyDown={handleInputKeyDown} spellCheck={false} placeholder={safeT('dlInputPlaceholder', 'Dán link hoặc tìm kiếm...')} className="flex-1 min-w-0 bg-transparent text-[13px] font-bold focus:outline-none placeholder:opacity-40 h-full text-current" />
             </div>
+            <button type="button" disabled={importBusy || !dl.searchInput.trim()}
+              onClick={() => dl.handleSearch()}
+              className="shrink-0 h-12 px-3 rounded-xl bg-rose-500 text-white text-xs font-bold hover:bg-rose-600 disabled:opacity-40 disabled:cursor-not-allowed">
+              {t('dlImportButton')}
+            </button>
           </div>
 
           <div data-glass-hover className={`glass-input glass-hover flex flex-col gap-3 rounded-xl border px-3 py-2 sm:flex-row sm:items-center sm:gap-4 sm:px-4 sm:py-0 sm:h-12 ${colors.c_borderT}`}>
@@ -109,6 +129,41 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({ dl, t, colors }) =
           </div>
 
         </div>
+        <div className={`flex flex-wrap items-center gap-2 px-3 py-2 rounded-xl border ${colors.c_borderT} ${colors.c_bgInput}`}>
+          <span className="text-xs font-semibold shrink-0">{t('dlScopeLabel')}</span>
+          <div className="flex flex-wrap gap-1" role="group" aria-label={t('dlScopeLabel')}>
+            {scopes.map(scope => (
+              <button key={scope.value} type="button" aria-pressed={dl.downloadScope === scope.value}
+                disabled={importBusy} onClick={() => dl.setDownloadScope(scope.value)}
+                className={`rounded-lg px-3 py-1.5 text-xs font-bold transition-colors disabled:opacity-50 ${dl.downloadScope === scope.value ? 'bg-rose-500 text-white' : 'hover:bg-black/5 dark:hover:bg-white/10'}`}>
+                {t(scope.label)}
+              </button>
+            ))}
+          </div>
+          <span className="text-[10px] opacity-60">{t('dlScopeHint')}</span>
+        </div>
+        <p className="px-1 text-[11px] font-medium opacity-60">{t('dlImportHint')}</p>
+        {dl.isImporting && (
+          <div role="status" className="px-3 py-2 rounded-xl bg-rose-500/10 text-rose-500 text-xs font-semibold">
+            {t('dlImportScanning')} {t('dlImportLargeHint')}
+          </div>
+        )}
+        {dl.importSummary && (
+          <div role="status" className={`px-3 py-2 rounded-xl border text-xs ${dl.importSummary.incomplete ? 'bg-amber-500/10 border-amber-500/30' : 'bg-emerald-500/10 border-emerald-500/20'}`}>
+            <p className="font-bold truncate" title={dl.importSummary.name}>{dl.importSummary.name}</p>
+            <p className="mt-1 font-medium">{t('dlImportSummary', dl.importSummary)}</p>
+            {dl.importSummary.isYouTube && (
+              <>
+                <p className="mt-1 font-semibold">{t('dlScopeLabel')}: {t(scopes.find(scope => scope.value === dl.importSummary.scope)?.label || 'dlScopeAll')}</p>
+                <p className="mt-1 opacity-80">{t('dlKindSummary', dl.importSummary)}</p>
+                {dl.importSummary.filtered > 0 && <p className="mt-1 opacity-70">{t('dlFilteredSummary', dl.importSummary)}</p>}
+                {dl.importSummary.scope !== 'all' && dl.importSummary.unknown > 0 && <p className="mt-1 text-amber-600 dark:text-amber-400">{t('dlUnknownHint')}</p>}
+              </>
+            )}
+            {dl.importSummary.incomplete && <p className="mt-1 text-amber-600 dark:text-amber-400">{t('dlImportIncomplete')}</p>}
+            {dl.importSummary.added === 0 && dl.importSummary.duplicates === 0 && <p className="mt-1">{t(dl.importSummary.filtered > 0 ? 'dlScopeEmpty' : 'dlImportEmpty')}</p>}
+          </div>
+        )}
       </div>
 
       <div className="flex-1 overflow-hidden relative flex flex-col mt-1">
@@ -124,6 +179,22 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({ dl, t, colors }) =
             )}
         </div>
 
+        {dl.queue.length > 0 && (
+          <div className="flex items-center justify-between gap-2 px-2 pb-2 text-[11px] font-semibold shrink-0">
+            <span className="opacity-70">{t('dlQueueStats', {
+              success: dl.queue.filter((task: any) => task.status === 'success').length,
+              total: dl.queue.length,
+              errors: dl.queue.filter((task: any) => task.status === 'error').length
+            })}</span>
+            {pageCount > 1 && (
+              <div className="flex items-center gap-2">
+                <button type="button" aria-label={t('dlPreviousPage')} disabled={currentPage === 0} onClick={() => setQueuePage(currentPage - 1)} className="rounded-lg px-2 py-1 bg-black/5 dark:bg-white/10 disabled:opacity-30">‹</button>
+                <span>{currentPage + 1} / {pageCount}</span>
+                <button type="button" aria-label={t('dlNextPage')} disabled={currentPage === pageCount - 1} onClick={() => setQueuePage(currentPage + 1)} className="rounded-lg px-2 py-1 bg-black/5 dark:bg-white/10 disabled:opacity-30">›</button>
+              </div>
+            )}
+          </div>
+        )}
         <div className="flex-1 overflow-y-auto overflow-x-hidden custom-scrollbar flex flex-col gap-3 py-2 pl-3 pr-4">
           {dl.queue.length === 0 ? (
             <div className={`h-full flex flex-col items-center justify-center text-[13px] font-bold gap-4 opacity-40`}>
@@ -133,7 +204,7 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({ dl, t, colors }) =
               {safeT('dlQueueEmpty', 'Hàng chờ đang trống. Hãy dán link để nạp video!')}
             </div>
           ) : (
-            dl.queue.map((task: any) => (
+            visibleQueue.map((task: any) => (
               <div key={task.id} data-glass-hover className={`downloader-queue-item group hover-shine-effect relative flex shrink-0 flex-col sm:flex-row items-stretch sm:items-center gap-3.5 p-2.5 mx-1.5 my-1 min-h-[104px] rounded-[20px] transition-all duration-300 ease-out shadow-sm hover:shadow-lg bg-clip-padding border overflow-hidden ${
                 task.status === 'success' 
                   ? 'opacity-60 grayscale-[20%] border-zinc-200 dark:border-zinc-800 bg-zinc-50/50 dark:bg-zinc-900/50 hover:opacity-100 transition-opacity' 
@@ -143,7 +214,7 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({ dl, t, colors }) =
               }`}>
                 
                 <div className="w-full sm:w-[144px] h-[160px] sm:h-[88px] bg-black/5 dark:bg-white/5 rounded-[14px] overflow-hidden shrink-0 relative shadow-inner">
-                  {task.thumbnail ? <img src={task.thumbnail} alt="thumb" className="w-full h-full object-cover group-hover:scale-[1.05] transition-transform duration-500" /> : <div className="w-full h-full flex items-center justify-center text-[9px] animate-pulse opacity-40 font-bold uppercase tracking-widest">Đang tải...</div>}
+                  {task.thumbnail ? <img src={task.thumbnail} loading="lazy" alt="" className="w-full h-full object-cover group-hover:scale-[1.05] transition-transform duration-500" /> : <div className="w-full h-full flex items-center justify-center text-[9px] animate-pulse opacity-40 font-bold uppercase tracking-widest">Đang tải...</div>}
                   
                   {task.status === 'success' && (
                     <div onClick={() => dl.handlePlayVideo(task.localPath)} className="absolute inset-0 bg-black/60 backdrop-blur-[2px] flex items-center justify-center text-white font-black text-[10px] uppercase tracking-widest cursor-pointer hover:bg-zinc-800/90 transition-all duration-300 flex-col gap-1 z-20 opacity-0 group-hover:opacity-100 translate-y-2 group-hover:translate-y-0">
@@ -158,9 +229,10 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({ dl, t, colors }) =
                   <div className="flex items-center justify-between gap-3 w-full pr-1">
                     <div className="flex items-center gap-2 overflow-hidden flex-1 min-w-0">
                       <span className={`text-[8px] font-black uppercase px-1.5 py-0.5 rounded shadow-sm text-white ${task.platform?.bg.split(' ')[0].replace('/10', '')} shrink-0`}>{task.platform?.name || 'WEB'}</span>
+                      {task.videoKind && <span className={`text-[9px] px-1.5 py-0.5 font-bold rounded shrink-0 ${task.videoKind === 'shorts' ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400' : 'bg-current/5 opacity-70'}`}>{t(kindLabel(task.videoKind))}</span>}
                       <h4 className="text-[13px] font-black truncate opacity-90 drop-shadow-sm">{task.title}</h4>
                     </div>
-                    {task.status !== 'downloading' && (
+                    {!dl.isProcessing && task.status !== 'downloading' && (
                       <button onClick={() => dl.removeTask(task.id)} className="w-6 h-6 flex items-center justify-center rounded-full bg-black/5 dark:bg-white/10 hover:bg-red-500 hover:text-white transition-all text-[10px] opacity-0 group-hover:opacity-100 shrink-0 shadow-sm border border-transparent hover:border-red-600">✕</button>
                     )}
                   </div>
@@ -224,6 +296,12 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({ dl, t, colors }) =
                   {task.status === 'error' && task.errorMessage && (
                     <p className="mt-1 max-w-full whitespace-normal break-words text-[10px] font-semibold leading-snug text-red-500/80" title={task.errorMessage}>{task.errorMessage}</p>
                   )}
+                  {task.metadataFailed && (
+                    <button type="button" disabled={importBusy} onClick={() => dl.addVideoToQueue(task.url, task.id)}
+                      className="self-start text-xs font-semibold text-rose-500 hover:underline disabled:opacity-40">
+                      {t('dlRetryImport')}
+                    </button>
+                  )}
                 </div>
               </div>
             ))
@@ -235,19 +313,20 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({ dl, t, colors }) =
         {!dl.isProcessing ? (
           <button 
             onClick={dl.handleStartBatch} 
-            disabled={dl.queue.filter((t: any) => t.status === 'idle' || t.status === 'error').length === 0} 
-            className={`download-action w-full font-black tracking-[0.2em] uppercase py-3.5 rounded-[16px] text-[13px] transition-all duration-300 flex items-center justify-center gap-2.5 shadow-xl ${dl.queue.filter((t: any) => t.status === 'idle' || t.status === 'error').length === 0 ? `opacity-50 cursor-not-allowed ${colors.c_bgInput}` : 'bg-zinc-900 hover:bg-zinc-800 dark:bg-zinc-100 dark:hover:bg-white text-white dark:text-zinc-900 hover:shadow-md hover:-translate-y-0.5 active:translate-y-0'}`}
+            disabled={!dl.canStartBatch}
+            className={`download-action w-full font-black tracking-[0.2em] uppercase py-3.5 rounded-[16px] text-[13px] transition-all duration-300 flex items-center justify-center gap-2.5 shadow-xl ${!dl.canStartBatch ? `opacity-50 cursor-not-allowed ${colors.c_bgInput}` : 'bg-zinc-900 hover:bg-zinc-800 dark:bg-zinc-100 dark:hover:bg-white text-white dark:text-zinc-900 hover:shadow-md hover:-translate-y-0.5 active:translate-y-0'}`}
           >
             <svg className="w-5 h-5 drop-shadow-sm" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="3"><path strokeLinecap="round" strokeLinejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" /></svg>
-            {safeT('dlBtnStart', 'BẮT ĐẦU TẢI XUỐNG')}
+            {t('dlBtnStart')} ({pendingCount})
           </button>
         ) : (
           <button 
-            onClick={dl.handleCancelQueue} 
+            onClick={dl.handleCancelQueue}
+            disabled={dl.isStopping}
             className="w-full font-black tracking-[0.2em] uppercase py-3.5 rounded-[16px] text-[13px] transition-all duration-300 flex items-center justify-center gap-2.5 shadow-xl bg-zinc-800 dark:bg-zinc-200 text-white dark:text-zinc-900 hover:scale-[1.01] active:scale-95"
           >
             <svg className="w-5 h-5 animate-pulse text-red-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="3"><path strokeLinecap="round" strokeLinejoin="round" d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /><path strokeLinecap="round" strokeLinejoin="round" d="M9 10a1 1 0 011-1h4a1 1 0 011 1v4a1 1 0 01-1 1h-4a1 1 0 01-1-1v-4z" /></svg>
-            {safeT('dlBtnStop', 'DỪNG TIẾN TRÌNH')}
+            {dl.isStopping ? t('dlStopping') : t('dlStopAfterCurrent')}
           </button>
         )}
       </div>

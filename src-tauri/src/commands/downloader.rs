@@ -8,6 +8,9 @@ use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 
 use super::yt_dlp;
+mod collection;
+use collection::{collection_url, CollectionEntries};
+use std::collections::HashSet;
 
 // =======================================================================
 // 🚀 HÀM TỰ ĐỘNG MỞ VIDEO BẰNG TRÌNH PHÁT MẶC ĐỊNH CỦA HỆ ĐIỀU HÀNH
@@ -78,8 +81,7 @@ fn sidecar_output_error(output: &[u8], fallback: &str) -> String {
 }
 
 fn is_youtube_url(url: &str) -> bool {
-    let lower = url.to_lowercase();
-    lower.contains("youtube.com") || lower.contains("youtu.be")
+    collection::is_youtube(url)
 }
 
 fn add_youtube_runtime_args(args: &mut Vec<String>, url: &str, deno_exe: &Path, embedded_fallback: bool) {
@@ -154,6 +156,16 @@ async fn discover(app: &AppHandle, target: &str) -> Result<Value, String> {
         .await
         .map_err(|error| error.to_string())?;
     if !output.status.success() {
+        // A large collection can produce useful JSON even when one of its
+        // pages/tabs fails. Preserve those entries and report a partial scan.
+        if collection_url(target, false).is_some() {
+            if let Ok(mut metadata) = serde_json::from_slice::<Value>(&output.stdout) {
+                if metadata["entries"].as_array().is_some_and(|entries| !entries.is_empty()) {
+                    metadata["_creator_hub_incomplete"] = json!(true);
+                    return Ok(metadata);
+                }
+            }
+        }
         return Err(sidecar_output_error(&output.stderr, "yt-dlp extractor failed."));
     }
     serde_json::from_slice(&output.stdout)
@@ -162,26 +174,38 @@ async fn discover(app: &AppHandle, target: &str) -> Result<Value, String> {
 
 #[tauri::command]
 pub async fn get_video_info(app: AppHandle, url: String) -> Result<Value, String> {
-    let metadata = discover(&app, &url).await?;
+    let url = url.trim();
+    let normalized = collection_url(url, true);
+    let target = normalized.as_deref().unwrap_or(url);
+    let metadata = discover(&app, target).await?;
 
     if metadata["_type"].as_str() == Some("playlist") || metadata["entries"].is_array() {
-        let mut entries_list = Vec::new();
-        if let Some(entries) = metadata["entries"].as_array() {
-            for e in entries {
-                entries_list.push(json!({
-                    "title": e["title"].as_str().unwrap_or("Video trong Playlist"),
-                    "url": e["url"].as_str().or(e["webpage_url"].as_str()).unwrap_or(&url),
-                    "thumbnail": e["thumbnail"].as_str().unwrap_or_default(),
-                    "availableResolutions": vec!["best"]
-                }));
+        let mut entries = CollectionEntries::default();
+        entries.collect_from(&metadata, is_youtube_url(target), target);
+        // yt-dlp can return nested playlists or flat references to separate
+        // YouTube tabs. Resolve the latter without extracting each video.
+        let mut visited = HashSet::from([target.to_string()]);
+        while let Some(nested) = entries.pending.pop_front() {
+            if !visited.insert(nested.clone()) { continue; }
+            match discover(&app, &nested).await {
+                Ok(info) if info["entries"].is_array() => entries.collect_from(&info, true, &nested),
+                _ => entries.incomplete = true,
             }
         }
         return Ok(json!({
             "success": true,
             "isPlaylist": true,
-            "playlistName": metadata["title"].as_str().unwrap_or("Danh sách phát"),
-            "entries": entries_list
+            "isYouTubeCollection": is_youtube_url(target),
+            "playlistName": metadata["title"].as_str().unwrap_or(target),
+            "entries": entries.entries,
+            "duplicates": entries.duplicates,
+            "skipped": entries.skipped,
+            "incomplete": entries.incomplete
         }));
+    }
+
+    if normalized.is_some() {
+        return Err("yt-dlp did not return a channel or playlist collection.".to_string());
     }
 
     let mut available_res = vec!["best".to_string()];
@@ -199,6 +223,7 @@ pub async fn get_video_info(app: AppHandle, url: String) -> Result<Value, String
     Ok(json!({
         "success": true,
         "isPlaylist": false,
+        "videoKind": if is_youtube_url(target) { collection::single_video_kind(&metadata, target) } else { "unknown" },
         "title": metadata["title"].as_str().unwrap_or("Unknown Video"),
         "thumbnail": metadata["thumbnail"].as_str().unwrap_or_default(),
         "availableResolutions": available_res
