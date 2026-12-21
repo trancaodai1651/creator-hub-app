@@ -32,6 +32,7 @@ import { useCleaner } from './hooks/useCleaner'
 import { useChatbot } from './hooks/useChatbot'
 import { usePublisher } from './hooks/usePublisher'
 import { useAppUpdate } from './hooks/updates/useAppUpdate'
+import { UpdateDialog } from './hooks/updates/UpdateDialog'
 import { useWatermark } from './hooks/watermark/useWatermark'
 import { tauriApi } from './utils/tauriAdapter'
 import { accountService, hasFullFeatureAccess, hasPermission } from './utils/accountService'
@@ -64,8 +65,6 @@ export default function App() {
   const [geminiKey, setGeminiKey] = useState(() => localStorage.getItem('hub_gemini_key') || String(import.meta.env.VITE_GEMINI_API_KEY || ''))
   const [isFirstRun, setIsFirstRun] = useState(() => localStorage.getItem('hub_first_run') !== 'false')
   const [customModal, setCustomModal] = useState<any>(null)
-  const [releaseOpenError, setReleaseOpenError] = useState(false)
-  const [updateProgress, setUpdateProgress] = useState<{ show: boolean; msg: string; percent: number } | null>(null)
   const [bootState, setBootState] = useState<'booting' | 'fading' | 'done'>('booting')
   const [bootProgress, setBootProgress] = useState(0)
 
@@ -156,18 +155,6 @@ export default function App() {
     return () => { clearTimeout(progressTimer); clearTimeout(fadeTimer); clearTimeout(doneTimer) }
   }, [])
 
-  useEffect(() => {
-    let unlisten: (() => void) | undefined
-    void tauriApi.on('update-progress', payload => {
-      setUpdateProgress({
-        show: true,
-        msg: payload?.message || t('updateConnecting'),
-        percent: Number(payload?.percent || 0)
-      })
-    }).then(cleanup => { unlisten = cleanup })
-
-    return () => { unlisten?.() }
-  }, [language])
 
   const handleTabChange = (tabId: string) => {
     const tab = [...SIDEBAR_TABS, { id: 'admin', nameKey: 'adminConsole', descKey: 'adminConsoleDesc', icon: '🛡️', isWip: false }].find(item => item.id === tabId)
@@ -188,14 +175,6 @@ export default function App() {
     setActiveTab('home')
   }
 
-  const openUpdate = async (url: string) => {
-    setReleaseOpenError(false)
-    try {
-      await tauriApi.invoke('open-external-url', { url })
-    } catch {
-      setReleaseOpenError(true)
-    }
-  }
 
   const handleCheckUpdate = async () => {
     try {
@@ -213,19 +192,9 @@ export default function App() {
   const navigationTabs = session?.role === 'admin' ? [...visibleTabs, { id: 'admin', nameKey: 'adminConsole', descKey: 'adminConsoleDesc', icon: '🛡️', isWip: false }] : visibleTabs
   const requiredPermission: Partial<Record<string, HubPermission>> = { downloader: 'download', joiner: 'joiner', highlight: 'joiner', tts: 'tts' }
   const canAccessTab = (tabId: string) => !requiredPermission[tabId] || hasPermission(session, requiredPermission[tabId]!)
-  const update = appUpdate.update
-  const updateNotice = update && (
-    <aside className={`flex shrink-0 flex-wrap items-center justify-between gap-2 border-b px-4 py-2 text-sm ${colors.c_bgPanel} ${colors.c_borderT}`}>
-      <div role="status">
-        <p className="font-semibold text-red-500">{t('updateAvailable', { version: update.version })}</p>
-        {releaseOpenError && <p className={colors.c_textSub}>{t('updateOpenFailed')}</p>}
-      </div>
-      <div className="flex gap-2">
-        <button type="button" className="rounded-lg bg-red-600 px-3 py-1.5 font-semibold text-white" onClick={() => void openUpdate(update.url)}>{t('updateOpenRelease')}</button>
-        <button type="button" className="rounded-lg border border-current/20 px-3 py-1.5" onClick={() => { setReleaseOpenError(false); appUpdate.dismiss(update.version) }}>{t('updateLater')}</button>
-      </div>
-    </aside>
-  )
+  const updateNotice = appUpdate.update && <UpdateDialog appUpdate={appUpdate} isDark={isDark} t={t}
+    busy={dl.isProcessing || dl.isImporting || dl.isResolvingTitles || joiner.isProcessing || conv.isConverting ||
+      tts.isTtsProcessing || tts.isCloning || tts.isInstalling || ins.isInstalling || pub.isPublishing || watermark.isProcessing} />
 
   const renderTab = () => {
     if (activeTab === 'joiner') return <JoinerTab joiner={joiner} isDark={isDark} canUseShortVersion={hasPermission(session, 'short_export')} />
@@ -249,7 +218,7 @@ export default function App() {
   if (!session) return (
     <>
       <AuthScreen isDark={isDark} t={t} onThemeToggle={() => setThemeSetting(value => value === 'dark' ? 'light' : 'dark')} onAuthenticated={setSession} />
-      {updateNotice && <div className="fixed inset-x-0 bottom-0 z-50">{updateNotice}</div>}
+      {updateNotice}
     </>
   )
 
@@ -330,7 +299,6 @@ export default function App() {
 
       {customModal?.show && <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"><div className={`relative flex max-h-[90vh] w-full max-w-[480px] flex-col gap-4 overflow-hidden rounded-2xl border p-6 shadow-2xl ${colors.c_bgPanel} ${colors.c_borderT}`}><button aria-label={t('closeDialog')} onClick={() => setCustomModal(null)} className={`absolute right-4 top-4 text-lg font-bold ${colors.c_textSub} hover:text-red-500`}>×</button><h2 className="border-b border-zinc-500/10 pb-3 pr-8 text-base font-black uppercase tracking-wide text-red-500">{customModal.title}</h2><p className={`max-h-[300px] overflow-y-auto whitespace-pre-line text-sm font-semibold leading-relaxed ${isDark ? 'text-gray-300' : 'text-zinc-700'}`}>{customModal.message}</p><button onClick={async () => { const action = customModal.onConfirm; setCustomModal(null); if (action) await action() }} className="w-full rounded-xl bg-red-600 py-3 text-xs font-extrabold tracking-widest text-white transition-colors hover:bg-red-500">{t('modalConfirm')}</button></div></div>}
 
-      {updateProgress?.show && <div className="fixed inset-0 z-[10000] flex items-center justify-center bg-black/90 p-4 backdrop-blur-md"><div className={`w-full max-w-[500px] rounded-2xl border p-6 text-center shadow-2xl sm:p-8 ${isDark ? 'border-[#262626] bg-[#171717]' : 'border-zinc-200 bg-white'}`}><span className="mb-3 block text-4xl animate-spin">◌</span><h2 className="text-lg font-black uppercase tracking-wide text-red-500">{t('updateProgressTitle')}</h2><p className={`mt-3 text-xs font-semibold leading-relaxed ${colors.c_textSub}`}>{t('updateProgressDesc')}</p><div className="mt-5"><div className="mb-2 flex justify-between gap-3 text-xs font-bold"><span className="truncate text-red-500">{updateProgress.msg}</span><span className="shrink-0 text-red-500">{updateProgress.percent}%</span></div><div className={`h-2 overflow-hidden rounded-full border ${colors.c_bgInput}`}><div className="h-full bg-gradient-to-r from-red-600 to-orange-500 transition-all" style={{ width: `${updateProgress.percent}%` }} /></div></div></div></div>}
 
       {isFirstRun && <WelcomeModal language={language} setLanguage={setLanguage} themeSetting={themeSetting} setThemeSetting={setThemeSetting} isDark={isDark} onComplete={() => { localStorage.setItem('hub_first_run', 'false'); setIsFirstRun(false) }} />}
     </div>

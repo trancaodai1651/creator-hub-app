@@ -97,7 +97,13 @@ jobs:
         run: npx --no-install tsc --noEmit -p tsconfig.web.json
 
       - name: Test downloader queue
-        run: node --experimental-strip-types --test tests/unit/downloader-queue.node.mjs
+        run: node --experimental-strip-types --test tests/unit/downloader-queue.node.mjs tests/unit/update-state.node.mjs
+
+      - name: Test updater policy
+        shell: bash
+        run: |
+          rustc --test tests/unit/updater-policy.rs -o updater-policy-tests.exe
+          ./updater-policy-tests.exe
 
       - name: Prepare Windows yt-dlp
         if: matrix.platform == 'windows-latest'
