@@ -4,6 +4,7 @@ import { tauriApi } from '../utils/tauriAdapter'
 import { accountService } from '../utils/accountService'
 import type { HubSession } from '../types/auth'
 import type { ExportCodec, ExportResolution } from '../constants/export'
+import { useHighlightAnalysis } from './highlight/useHighlightAnalysis'
 
 // 🚀 HÀM RÚT GỌN TÊN PHẦN CỨNG THÔNG MINH
 const formatHardwareName = (name: string) => {
@@ -25,8 +26,7 @@ const formatHardwareName = (name: string) => {
   return cleanName.replace(/\s+/g, ' ').trim();
 }
 
-export function useJoiner(t: (key: string) => string, setCustomModal: (modal: any) => void, session: HubSession | null = null, groqKey = '') {
-  type HighlightSegment = { id: string; videoPath: string; startSecs: number; endSecs: number }
+export function useJoiner(t: (key: string) => string, setCustomModal: (modal: any) => void, session: HubSession | null = null, groqKey = '', geminiKey = '', language = 'vi') {
   const [videoList, setVideoList] = useState<string[]>([]) 
   const [minTime, setMinTime] = useState<number>(60)
   const [maxTime, setMaxTime] = useState<number>(70)
@@ -47,7 +47,6 @@ export function useJoiner(t: (key: string) => string, setCustomModal: (modal: an
   const [shortCodec, setShortCodec] = useState<ExportCodec>('h264')
   const [shortResolution, setShortResolution] = useState<ExportResolution>('original')
 
-  const [highlightSegments, setHighlightSegments] = useState<HighlightSegment[]>([])
   const [highlightOutputMode, setHighlightOutputMode] = useState('multiple-long')
   const [highlightRatio, setHighlightRatio] = useState('original')
   const [highlightShortDuration, setHighlightShortDuration] = useState<number>(1)
@@ -61,9 +60,7 @@ export function useJoiner(t: (key: string) => string, setCustomModal: (modal: an
   const [highlightMaxTime, setHighlightMaxTime] = useState<number>(3)
   const [highlightRequirePillar, setHighlightRequirePillar] = useState<boolean>(true)
   const [highlightProcessing, setHighlightProcessing] = useState(false)
-  const [highlightAnalyzing, setHighlightAnalyzing] = useState(false)
-  const [highlightAnalysisMessage, setHighlightAnalysisMessage] = useState('')
-  const [highlightAnalysisMode, setHighlightAnalysisMode] = useState('')
+  const highlight = useHighlightAnalysis(t, setCustomModal, groqKey, geminiKey, language, highlightOutputMode.includes('short') ? highlightShortDuration * 60 : undefined)
   const [joinScenarioScripts, setJoinScenarioScripts] = useState<any[]>([])
   const [highlightScenarioScripts, setHighlightScenarioScripts] = useState<any[]>([])
 
@@ -196,86 +193,10 @@ export function useJoiner(t: (key: string) => string, setCustomModal: (modal: an
     }
   }
 
-  const analyzeHighlightVideos = async (paths: string[]) => {
-    const uniquePaths = Array.from(new Set(paths.filter(Boolean)))
-    if (uniquePaths.length === 0) return
-    setHighlightAnalyzing(true)
-    setHighlightAnalysisMessage('Đang đọc nội dung video và tìm đoạn nổi bật...')
-    const additions: HighlightSegment[] = []
-    let lastMode = ''
-    try {
-      for (let index = 0; index < uniquePaths.length; index += 1) {
-        const videoPath = uniquePaths[index]
-        setHighlightAnalysisMessage(`Đang phân tích video ${index + 1}/${uniquePaths.length}...`)
-        const result: any = await tauriApi.invoke('analyze-highlight-video', {
-          videoPath,
-          apiKey: groqKey,
-          minSecs: 30,
-          maxSecs: 90
-        })
-        const suggestions = Array.isArray(result?.segments) ? result.segments : []
-        lastMode = result?.analysisMode || lastMode
-        if (suggestions.length > 0) {
-          suggestions.forEach((suggestion: any) => {
-            additions.push({
-              id: crypto.randomUUID(),
-              videoPath,
-              startSecs: Number(suggestion.startSecs || 0),
-              endSecs: Number(suggestion.endSecs || 60)
-            })
-          })
-        } else {
-          additions.push({ id: crypto.randomUUID(), videoPath, startSecs: 0, endSecs: 60 })
-        }
-      }
-      setHighlightSegments(current => {
-        const existing = new Set(current.map(segment => `${segment.videoPath}:${segment.startSecs}:${segment.endSecs}`))
-        const uniqueAdditions = additions.filter(segment => !existing.has(`${segment.videoPath}:${segment.startSecs}:${segment.endSecs}`))
-        return [...current, ...uniqueAdditions]
-      })
-      setHighlightAnalysisMode(lastMode)
-      setHighlightAnalysisMessage(`Đã tạo ${additions.length} gợi ý highlight. Bạn có thể chỉnh lại mốc trước khi xuất.`)
-    } catch (error: any) {
-      setHighlightAnalysisMessage(`Không thể tự phân tích: ${error?.message || String(error)}`)
-      setCustomModal({ show: true, title: 'PHÂN TÍCH HIGHLIGHT', message: error?.message || String(error) })
-    } finally {
-      setHighlightAnalyzing(false)
-    }
-  }
-
-  const chooseHighlightVideos = async () => {
-    const files: any[] = await tauriApi.invoke('select_video_files')
-    const paths = (files || []).map(file => typeof file === 'string' ? file : file?.path).filter(Boolean)
-    await analyzeHighlightVideos(paths)
-  }
-
-  const chooseHighlightFolder = async () => {
-    const folderPath = await tauriApi.invoke<string | null>('open_folder_dialog')
-    if (!folderPath) return
-    const paths = await tauriApi.invoke<string[]>('scan_video_folder', { folderPath })
-    if (!paths?.length) {
-      setCustomModal({ show: true, title: t('videoFolderTitle'), message: t('videoFolderEmpty') })
-      return
-    }
-    await analyzeHighlightVideos(paths)
-  }
-
-  const addHighlightSegment = () => {
-    const videoPath = highlightSegments[0]?.videoPath || videoList[0] || ''
-    if (!videoPath) return
-    setHighlightSegments(current => [...current, { id: crypto.randomUUID(), videoPath, startSecs: 0, endSecs: 60 }])
-  }
-
-  const updateHighlightSegment = (id: string, patch: Partial<HighlightSegment>) => {
-    setHighlightSegments(current => current.map(segment => segment.id === id ? { ...segment, ...patch } : segment))
-  }
-
-  const removeHighlightSegment = (id: string) => setHighlightSegments(current => current.filter(segment => segment.id !== id))
-
   const handleHighlightExport = async () => {
-    const segments = highlightSegments.filter(segment => segment.videoPath && segment.endSecs > segment.startSecs)
-    if (segments.length === 0) {
-      setCustomModal({ show: true, title: 'ĐOẠN NỔI BẬT', message: 'Hãy chọn video và nhập mốc kết thúc lớn hơn mốc bắt đầu.' })
+    const segments = highlight.highlightSegments
+    if (!highlight.highlightCanExport || highlight.highlightAnalyzing) {
+      setCustomModal({ show: true, title: t('highlightCutter'), message: t('highlightInvalidCut') })
       return
     }
     setHighlightProcessing(true)
@@ -344,7 +265,7 @@ export function useJoiner(t: (key: string) => string, setCustomModal: (modal: an
     requirePillar, setRequirePillar, useGpu, setUseGpu, outputFolder, setOutputFolder,
     logoPath, setLogoPath, logoPosition, setLogoPosition, logoSize, setLogoSize, logoMode, setLogoMode,
     joinRatio, setJoinRatio, longCodec, setLongCodec, longResolution, setLongResolution, shortVersionEnabled, setShortVersionEnabled, shortDuration, setShortDuration, shortRatio, setShortRatio, shortCodec, setShortCodec, shortResolution, setShortResolution,
-    highlightSegments, chooseHighlightVideos, chooseHighlightFolder, addHighlightSegment, updateHighlightSegment, removeHighlightSegment, highlightOutputMode, setHighlightOutputMode, highlightRatio, setHighlightRatio, highlightLongCodec, setHighlightLongCodec, highlightLongResolution, setHighlightLongResolution, highlightShortDuration, setHighlightShortDuration, highlightShortRatio, setHighlightShortRatio, highlightShortCodec, setHighlightShortCodec, highlightShortResolution, setHighlightShortResolution, highlightProcessingMode, setHighlightProcessingMode, highlightMinTime, setHighlightMinTime, highlightMaxTime, setHighlightMaxTime, highlightRequirePillar, setHighlightRequirePillar, highlightProcessing, highlightAnalyzing, highlightAnalysisMessage, highlightAnalysisMode, handleHighlightExport, joinScenarioScripts, highlightScenarioScripts,
+    ...highlight, highlightOutputMode, setHighlightOutputMode, highlightRatio, setHighlightRatio, highlightLongCodec, setHighlightLongCodec, highlightLongResolution, setHighlightLongResolution, highlightShortDuration, setHighlightShortDuration, highlightShortRatio, setHighlightShortRatio, highlightShortCodec, setHighlightShortCodec, highlightShortResolution, setHighlightShortResolution, highlightProcessingMode, setHighlightProcessingMode, highlightMinTime, setHighlightMinTime, highlightMaxTime, setHighlightMaxTime, highlightRequirePillar, setHighlightRequirePillar, highlightProcessing, handleHighlightExport, joinScenarioScripts, highlightScenarioScripts,
     isProcessing, isPaused, progressMsg, progressPercent,
     singleMode, setSingleMode, hardwareMode, setHardwareMode,
     gpuName, cpuName, hardwareRecommendation,

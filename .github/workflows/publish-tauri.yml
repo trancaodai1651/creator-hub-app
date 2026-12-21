@@ -96,8 +96,8 @@ jobs:
       - name: Check renderer types
         run: npx --no-install tsc --noEmit -p tsconfig.web.json
 
-      - name: Test downloader queue
-        run: node --experimental-strip-types --test tests/unit/downloader-queue.node.mjs tests/unit/update-state.node.mjs
+      - name: Test renderer feature state
+        run: node --experimental-strip-types --test tests/unit/downloader-queue.node.mjs tests/unit/update-state.node.mjs tests/unit/highlight-state.node.mjs
 
       - name: Test updater policy
         shell: bash
@@ -148,6 +148,21 @@ jobs:
           for target in aarch64-apple-darwin x86_64-apple-darwin universal-apple-darwin; do
             install -m 755 "$staging/yt-dlp_macos" "src-tauri/binaries/yt-dlp-$target"
           done
+
+      - name: Test highlight timeline with real FFmpeg
+        shell: bash
+        run: |
+          set -euo pipefail
+          suffix=""
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            export HIGHLIGHT_FFMPEG="$(cygpath -w "$PWD/src-tauri/resources/ffmpeg.exe")"
+            export HIGHLIGHT_FFPROBE="$(cygpath -w "$PWD/src-tauri/resources/ffprobe.exe")"
+          else
+            export HIGHLIGHT_FFMPEG="$PWD/src-tauri/resources/ffmpeg"
+            export HIGHLIGHT_FFPROBE="$PWD/src-tauri/resources/ffprobe"
+          fi
+          rustc --edition 2021 --test tests/unit/highlight-timeline.rs -o highlight-timeline-tests.exe
+          ./highlight-timeline-tests.exe
 
       - name: Build Tauri installers
         env:
@@ -204,3 +219,50 @@ jobs:
               --title "Creator Hub $RELEASE_TAG" --generate-notes --draft
           fi
           gh release edit "$RELEASE_TAG" --draft=false --latest
+
+  smoke-windows-upgrade:
+    name: Real Windows update v2.0.12 to v2.0.13
+    needs: [prepare-release, publish-release]
+    if: needs.prepare-release.outputs.tag == 'v2.0.13'
+    runs-on: windows-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install verified v2.0.12 in runner sandbox
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $old = gh api "repos/$env:GH_REPO/releases/tags/v2.0.12" | ConvertFrom-Json
+          $new = gh api "repos/$env:GH_REPO/releases/latest" | ConvertFrom-Json
+          if ($new.tag_name -ne 'v2.0.13' -or $new.draft -or $new.prerelease) { throw 'Latest release must be public v2.0.13' }
+          $oldAsset = $old.assets | Where-Object name -eq 'Creator.Hub_2.0.12_x64-setup.exe'
+          $newAsset = $new.assets | Where-Object name -eq 'Creator.Hub_2.0.13_x64-setup.exe'
+          if (!$oldAsset -or !$newAsset -or $newAsset.digest -notmatch '^sha256:[a-f0-9]{64}$') { throw 'Missing verified installer asset' }
+          $installer = Join-Path $env:RUNNER_TEMP 'creator-hub-2.0.12.exe'
+          $installRoot = Join-Path $env:RUNNER_TEMP 'creator-hub-update-smoke'
+          curl.exe --fail --location --retry 3 --proto '=https' --proto-redir '=https' --output $installer $oldAsset.browser_download_url
+          if ($LASTEXITCODE -ne 0) { throw 'Old installer download failed' }
+          $digest = 'sha256:' + (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($digest -ne $oldAsset.digest -or (Get-Item -LiteralPath $installer).Length -ne $oldAsset.size) { throw 'Old installer verification failed' }
+          $process = Start-Process -FilePath $installer -ArgumentList @('/S', "/D=$installRoot") -WindowStyle Hidden -PassThru
+          if (!$process.WaitForExit(180000) -or $process.ExitCode -ne 0) { throw 'v2.0.12 installation failed' }
+          if (!(Test-Path -LiteralPath (Join-Path $installRoot 'Uninstall.exe'))) { throw 'NSIS uninstaller missing' }
+          $exe = Get-ChildItem -LiteralPath $installRoot -File -Filter '*.exe' | Where-Object {
+            $_.Name -ne 'Uninstall.exe' -and ($_.VersionInfo.ProductVersion -match '^2\.0\.12' -or $_.Name -in @('Creator Hub.exe', 'app.exe'))
+          } | Select-Object -First 1
+          if (!$exe) { throw 'Installed Creator Hub executable missing' }
+          Write-Host "Installed $($exe.Name), version $($exe.VersionInfo.ProductVersion)"
+          "CREATOR_HUB_SMOKE_EXE=$($exe.FullName)" >> $env:GITHUB_ENV
+      - name: Verify popup, skip, restart, download, install and version
+        shell: pwsh
+        run: node tests/integration/windows-update-smoke.mjs "$env:CREATOR_HUB_SMOKE_EXE"

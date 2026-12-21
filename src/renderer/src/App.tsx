@@ -74,7 +74,7 @@ export default function App() {
     return value
   }
 
-  const joiner = useJoiner(t, setCustomModal, session, groqKey)
+  const joiner = useJoiner(t, setCustomModal, session, groqKey, geminiKey, language)
   const dl = useDownloader(t, setCustomModal, session)
   const conv = useConverter(t, setCustomModal, groqKey)
   const tts = useTts(t, setCustomModal, activeTab, geminiKey)
@@ -193,7 +193,7 @@ export default function App() {
   const requiredPermission: Partial<Record<string, HubPermission>> = { downloader: 'download', joiner: 'joiner', highlight: 'joiner', tts: 'tts' }
   const canAccessTab = (tabId: string) => !requiredPermission[tabId] || hasPermission(session, requiredPermission[tabId]!)
   const updateNotice = appUpdate.update && <UpdateDialog appUpdate={appUpdate} isDark={isDark} t={t}
-    busy={dl.isProcessing || dl.isImporting || dl.isResolvingTitles || joiner.isProcessing || conv.isConverting ||
+    busy={dl.isProcessing || dl.isImporting || dl.isResolvingTitles || joiner.isProcessing || joiner.highlightAnalyzing || joiner.highlightProcessing || conv.isConverting ||
       tts.isTtsProcessing || tts.isCloning || tts.isInstalling || ins.isInstalling || pub.isPublishing || watermark.isProcessing} />
 
   const renderTab = () => {
